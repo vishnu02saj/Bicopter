@@ -1,0 +1,107 @@
+vehicle:
+  mass: 1.99581  #kg
+  inertia: [0.04, -0.00001, 0.00009, -0.00001, 0.04, 0.00027, 0.00009, 0.00027, 0.06] #kgm2
+  cg: [-0.1, 0.3, -0.3] #inches [-0.113751, -0.467116, -0.1268]
+  #cg: [0,0,0]
+
+flowconditions:
+  density: 1.225
+  viscosity: 1.86e-5
+
+rotors:
+- id: 0   #bottom_left
+  rotation: -1       #CW +ve 
+  position: [6.41, 6.3, 2.94]      #inches
+  orientation: [-10.0, 0, 0] #roll,pitch,yaw (deg)
+  #orientation: [0, 0, 0] #roll,pitch,yaw (deg)
+  r_cut: 0.4       # inches
+  r_trans1: 1.10   # inches
+  r_trans2: 4.39   # inches
+  diameter: 12.0      #inches
+  Nbet: 40  # blade elements
+  Npsi: 36  # azimuth elements
+  B: 2      # number of blades          
+  geometry: '12x8E_goem.dat'  #geometry file
+  airfoil_1: 'E63_500k.dat'   #airfoil file
+  airfoil_2: 'naca4412_500k.dat'   #airfoil file 
+
+- id: 1   #bottom_right
+  rotation: 1       #CCW +ve
+  position: [6.41, -6.3, 2.94]      #inches
+  orientation: [10.0, 0, 0] #roll,pitch,yaw (deg)
+  #orientation: [0, 0, 0] #roll,pitch,yaw (deg)
+  r_cut: 0.4       # inches
+  r_trans1: 1.10   # inches
+  r_trans2: 4.39   # inches
+  diameter: 12.0      #inches
+  Nbet: 40  # blade elements
+  Npsi: 36  # azimuth elements
+  B: 2      # number of blades          
+  geometry: '12x8E_goem.dat'  #geometry file
+  airfoil_1: 'E63_500k.dat'   #airfoil file
+  airfoil_2: 'naca4412_500k.dat'   #airfoil file   
+
+- id: 2   #top_left
+  rotation: 1       #CCW +ve
+  position: [-6.41, 6.3, 2.94]      #inches
+  orientation: [-10.0, 0, 0] #roll,pitch,yaw (deg)
+  #orientation: [0, 0, 0] #roll,pitch,yaw (deg)
+  r_cut: 0.4       # inches
+  r_trans1: 1.10   # inches
+  r_trans2: 4.39   # inches
+  diameter: 12.0      #inches
+  Nbet: 40  # blade elements
+  Npsi: 36  # azimuth elements
+  B: 2      # number of blades          
+  geometry: '12x8E_goem.dat'  #geometry file
+  airfoil_1: 'E63_500k.dat'   #airfoil file
+  airfoil_2: 'naca4412_500k.dat'   #airfoil file   
+
+- id: 3     #top_right
+  rotation: -1       #CW -ve
+  position: [-6.41, -6.3, 2.94]      #inches
+  orientation: [10.0, 0, 0] #roll,pitch,yaw (deg)
+  #orientation: [0, 0, 0] #roll,pitch,yaw (deg)
+  r_cut: 0.4       # inches
+  r_trans1: 1.10   # inches
+  r_trans2: 4.39   # inches
+  diameter: 12.0      #inches
+  Nbet: 40  # blade elements
+  Npsi: 36  # azimuth elements
+  B: 2      # number of blades          
+  geometry: '12x8E_goem.dat'  #geometry file
+  airfoil_1: 'E63_500k.dat'   #airfoil file
+  airfoil_2: 'naca4412_500k.dat'   #airfoil file     
+
+wings:
+- id: 0   #bottom
+  position: [6.41, 0.0, 0.24]
+  orientation: [0, -90, 0]
+  span: 25
+  chord: 4.2
+  N: 40
+  aileron_span: 5.4
+  airfoil: 'rc4(10)_100k.dat'
+
+- id: 1   #top
+  position: [-6.41, 0.0, 0.24]
+  orientation: [0, -90, 0]
+  span: 25
+  chord: 4.2
+  N: 40
+  aileron_span: 5.4
+  airfoil: 'rc4(10)_100k.dat'  
+
+fuselages:
+- id: 0
+  position: [0.0,0.0,2.0]   
+  orientation: [0, -90, 0]
+  area: 30
+  length: 8.8
+  
+sim:
+  device: 'cpu'
+  dt: 0.002
+  duration: 5.0
+  gravity: 9.81
+  gui: true
