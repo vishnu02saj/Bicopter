@@ -1,6 +1,6 @@
 vehicle:
-  mass: 1.4637  #kg
-  inertia: [1e10, 0, 0.0, 0.0, 0.0608, 0.0, 0.0, 0.0, 1e10] #kgm2
+  mass: 1.94  #kg
+  inertia: [0.075, 0, 0.0, 0.0, 9999999999999, 0.0, 0.0, 0.0, 9999999999999] #kgm2
   cg: [0.0, 0.0, 0.0] #inches [-0.113751, -0.467116, -0.1268]
   #cg: [0,0,0]
 
@@ -9,9 +9,9 @@ flowconditions:
   viscosity: 1.86e-5
 
 rotors:
-- id: 0   #front
-  rotation: 1       #CCW +ve 
-  position: [14.41, 0.0, 5.7]      #inches
+- id: 0   #left
+  rotation: -1       #CW -ve 
+  position: [0.0, 14.41, 5.7]      #inches
   orientation: [0.0, 0, 0] #roll,pitch,yaw (deg)
   #orientation: [0, 0, 0] #roll,pitch,yaw (deg)
   r_cut: 0.32       # inches
@@ -25,9 +25,9 @@ rotors:
   airfoil_1: 'E63_500k.dat'   #airfoil file
   airfoil_2: 'naca4412_500k.dat'   #airfoil file 
 
-- id: 1   #back  
-  rotation: -1       #CW -ve
-  position: [-14.41, 0.0, 5.7]      #inches
+- id: 1   #right  
+  rotation: 1       #CCW +ve
+  position: [0.0, -14.41, 5.7]      #inches
   orientation: [0.0, 0, 0] #roll,pitch,yaw (deg)
   #orientation: [0, 0, 0] #roll,pitch,yaw (deg)
   r_cut: 0.32       # inches

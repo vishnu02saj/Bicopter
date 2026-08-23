@@ -20,12 +20,12 @@ def parse_args():
         "--config",
         type=str,
         required=True,
-        help="Path to aircraft YAML (e.g. config/quad_biplane.yaml)"
+        help="Path to aircraft YAML (e.g. config/bicopter.yaml)"
     )
 
     return parser.parse_args()
 
-_, flow, rotors, _, _ = load_structured_config("config/quad_biplane.yaml")
+_, flow, rotors, _, _, _ = load_structured_config("config/bicopter.yaml")
 
 geometry = rotors[0].geometry
 r_cut = rotors[0].r_cut * 0.0254
@@ -50,7 +50,7 @@ Vc = 0.0
 rotation=rotors[0].rotation
 
 
-omega_range = np.linspace(10, 500, 60)
+omega_range = np.linspace(10, 700, 60)
 
 T_list = []
 Q_list = []
@@ -64,33 +64,21 @@ for Omega in omega_range:
 
 rpm = omega_range * 60 / (2*np.pi)
 
-df = pd.read_csv(
-            "aero/propeller/12x8E_perf.dat",
-            sep=r"\s+",
-            names=["1", "2", "3", "4", "5","6", "7", "8", "9", "Q","T", "22", "21", "32", "12","rpm"],
-            skiprows=0,
-            header=None
-        )
+T_exp = [3218.6610531309298, 3615.1713709677415, 4026.4616935483873, 4466.956238140418, 
+         4525.601873814041]
+rpm_exp = np.array([0.655241935483871, 0.8417338709677422, 1.0030241935483872, 1.2348790322580645,
+           1.2953629032258065]) * 4.44822 
 
 
 plt.figure()
 
 plt.plot(rpm, T_list, label='BEMT')
-plt.scatter(df["rpm"], df["T"], label='APC', color = 'orange')
+plt.scatter(T_exp, rpm_exp, label='EXP', color = 'orange')
 plt.xlabel("RPM")
 plt.ylabel("Thrust (N)")
 plt.title("Propeller Thrust Curve")
 plt.legend()
 plt.grid(True)
 
-plt.figure()
-
-plt.plot(rpm, Q_list, label='BEMT')
-plt.scatter(df["rpm"], df["Q"], label='APC', color ='orange' )
-plt.xlabel("RPM")
-plt.ylabel("Torque (N·m)")
-plt.title("Propeller Torque Curve")
-plt.legend()
-plt.grid(True)
 
 plt.show()

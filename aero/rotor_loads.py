@@ -11,47 +11,48 @@ class RotorLoads:
         self.device = device
 
     def compute_rotor_loads(self, V_body, pqr_body, Omega_list):
+
         total_F = torch.zeros(3, device=self.device)
         total_M = torch.zeros(3, device=self.device)
+
         v_inflow_list = []
-
+        KT = 0.098 * 1.225 * (0.3048**4) / ((2*np.pi)**2)
+        KQ= 0.0
         for i in range(len(self.rotors)):
-            V_induced_by_rot = torch.linalg.cross(pqr_body, self.positions[i])
-            V_body_at_rotor = V_body - V_induced_by_rot
-            V_local = torch.matmul(self.orientations[i].T, V_body_at_rotor)
-            Vinf = torch.sqrt(V_local[0]**2 + V_local[1]**2)
 
-            Vc = -V_local[2]
-            
-            psi = torch.atan2(-V_local[1], -V_local[0]) if Vinf > 1e-6 else torch.tensor(0.0)
+            omega = Omega_list[i]
 
-            res = self.rotors[i].solve(Omega_list[i], self.rotations[i], Vinf, Vc)
+            # thrust magnitude
+            T = KT * omega**2
 
-            cos_p, sin_p = torch.cos(psi), torch.sin(psi)
-            
-            fx_wind = res['Fx']
-            fy_wind = res['Fy']
-            
-            fx_local = cos_p * fx_wind - sin_p * fy_wind
-            fy_local = sin_p * fx_wind + cos_p * fy_wind
-            fz_local = res['Fz']
+            # reaction torque
+            Q = KQ * omega**2
 
-            mx_local = cos_p * res['Mx'] - sin_p * res['My']
-            my_local = sin_p * res['Mx'] + cos_p * res['My']
-            mz_local = res['Mz']
+            # rotor-frame force
+            F_local = torch.tensor(
+                [0.0, 0.0, T],
+                dtype=torch.float32,
+                device=self.device
+            )
 
-            F_local = torch.stack([fx_local, fy_local, fz_local])
-            M_local = torch.stack([mx_local, my_local, mz_local])
+            # rotor-frame moment
+            M_local = torch.tensor(
+                [0.0, 0.0, self.rotations[i] * Q],
+                dtype=torch.float32,
+                device=self.device
+            )
 
-            F_body = torch.matmul(self.orientations[i], F_local)
-            M_rotor_body = torch.matmul(self.orientations[i], M_local)
+            # rotate into body frame
+            F_body = self.orientations[i] @ F_local
+            M_rotor_body = self.orientations[i] @ M_local
 
+            # arm moment
             M_arm_body = torch.linalg.cross(self.positions[i], F_body)
 
             total_F += F_body
-            total_M += (M_rotor_body + M_arm_body)
+            total_M += M_rotor_body + M_arm_body
 
-            v_ind_local = torch.tensor([0.0, 0.0, -res['vi']], device=self.device)
-            v_inflow_list.append(torch.matmul(self.orientations[i], v_ind_local))
+            # no induced velocity model
+            v_inflow_list.append(torch.zeros(3, device=self.device))
 
         return total_F, total_M, v_inflow_list

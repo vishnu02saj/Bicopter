@@ -138,30 +138,31 @@ def main():
     results = []
     
     for _, row in df.iterrows():
-        V_body = torch.tensor([row.u, row.v, row.w], device=sim.device, dtype=torch.float32)
-        pqr_body = torch.tensor([row.p, row.q, row.r], device=sim.device, dtype=torch.float32)
-        V_wind_body = torch.tensor([row.wind_u, row.wind_v, row.wind_w], device=sim.device, dtype=torch.float32)   
-        Omega_list = np.array([row.omega0, row.omega1, row.omega2, row.omega3]) * 2*np.pi/60
-        deltas = torch.tensor([0, 0, 0, 0], device=sim.device)
-        quat_world = [row.qx, row.qy, row.qz, row.qw]
-        mat = p.getMatrixFromQuaternion(quat_world)
-        R_b2w = torch.tensor(mat, device=device, dtype=dtype).view(3, 3)
-        R_w2b = R_b2w.t()
+        if row.t>150:  #320,190, 190    
+            V_body = torch.tensor([0, 0, 0], device=sim.device, dtype=torch.float32)
+            pqr_body = torch.tensor([row.p, 0, 0], device=sim.device, dtype=torch.float32)
+            V_wind_body = torch.tensor([0, 0, 0], device=sim.device, dtype=torch.float32)   
+            Omega_list = np.array([row.omega1, row.omega0]) * 2*np.pi/60
+            deltas = torch.tensor([0, 0, 0, 0], device=sim.device)
+            quat_world = [row.qx, row.qy, row.qz, row.qw]
+            mat = p.getMatrixFromQuaternion(quat_world)
+            R_b2w = torch.tensor(mat, device=device, dtype=dtype).view(3, 3)
+            R_w2b = R_b2w.t()
 
-        accel_lin, accel_ang, F_net, M_net = vehicle.compute_accelerations(
-            V_body, pqr_body, Omega_list, deltas, R_w2b, V_wind_body
-        )
+            accel_lin, accel_ang, F_net, M_net = vehicle.compute_accelerations(
+                V_body, pqr_body, Omega_list, deltas, R_w2b, V_wind_body
+            )
 
-        results.append({
-            't': row.t,
-            'ax_pred': accel_lin[0].item(), 'ay_pred': accel_lin[1].item(), 'az_pred': accel_lin[2].item(),
-            'alpha_p_pred': accel_ang[0].item(), 'alpha_q_pred': accel_ang[1].item(), 'alpha_r_pred': accel_ang[2].item(),
-            'ax_true': row.ax, 'ay_true': row.ay, 'az_true': row.az,
-            'alpha_p_true': row.alpha_p, 'alpha_q_true': row.alpha_q, 'alpha_r_true': row.alpha_r
-        })
-        print(row.t)
-        #if row.t>490:
-        #    break
+            results.append({
+                't': row.t,
+                'ax_pred': accel_lin[0].item(), 'ay_pred': accel_lin[1].item(), 'az_pred': accel_lin[2].item(),
+                'alpha_p_pred': accel_ang[0].item(), 'alpha_q_pred': accel_ang[1].item(), 'alpha_r_pred': accel_ang[2].item(),
+                'ax_true': row.ax, 'ay_true': row.ay, 'az_true': row.az,
+                'alpha_p_true': row.alpha_p, 'alpha_q_true': row.alpha_q, 'alpha_r_true': row.alpha_r
+            })
+            print(row.t)
+        if row.t>220: #420,270, 280
+            break
 
     pd.DataFrame(results).to_csv(args.output, index=False)
     print(f"Validation results saved to {args.output}")

@@ -2,7 +2,7 @@ from pymavlink import mavutil
 import pandas as pd
 import numpy as np
 
-file_name = "00000050"
+file_name = "00000023"
 output_freq = 300.0   # Hz (user-defined save frequency)
 
 log = mavutil.mavlink_connection(file_name+".BIN")
@@ -10,14 +10,9 @@ log = mavutil.mavlink_connection(file_name+".BIN")
 imu_data = []
 att_data = []
 rate_data = []
-quat_data = []
 xkf1_data = []
-arsp_data = []
 rpm1_data = []
 rpm2_data = []
-rpm3_data = []
-rpm4_data = []
-deflection_data = []
 
 while True:
     msg = log.recv_match()
@@ -29,12 +24,12 @@ while True:
     if msg_type == 'IMU' and msg.I == 0:
         imu_data.append({
             'time_s': msg.TimeUS * 1e-6,
-            'AccX': msg.AccZ,
+            'AccX': msg.AccX,
             'AccY': msg.AccY,
-            'AccZ': -msg.AccX,
-            'GyrX': msg.GyrZ,
+            'AccZ': msg.AccZ,
+            'GyrX': msg.GyrX,
             'GyrY': msg.GyrY,
-            'GyrZ': -msg.GyrX
+            'GyrZ': msg.GyrZ
         })
 
     elif msg_type == 'ATT':
@@ -53,14 +48,6 @@ while True:
             'R': msg.Y
         })
 
-    elif msg_type == 'QUAT':
-        quat_data.append({
-            'time_s': msg.TimeUS * 1e-6,
-            'qb0': msg.qb0,
-            'qb1': msg.qb1,
-            'qb2': msg.qb2,
-            'qb3': msg.qb3
-        })
 
     elif msg_type == 'XKF1':
         xkf1_data.append({
@@ -71,49 +58,28 @@ while True:
             'VN': msg.VN,
             'VE': msg.VE,
             'VD': msg.VD
+        })  
+
+    elif msg_type == 'RPM'and msg.I == 0:
+        rpm1_data.append({
+            'time_s': msg.TimeUS * 1e-6,
+            'rpm1': msg.RPM
         })
 
-    elif msg_type == 'ARSP' and msg.I == 0:
-        arsp_data.append({
+    elif msg_type == 'RPM'and msg.I == 1:
+        rpm2_data.append({
             'time_s': msg.TimeUS * 1e-6,
-            'Airspeed': msg.Airspeed
+            'rpm2': msg.RPM
         })    
-
-    elif msg_type == 'ESC':
-
-        row = {
-            'time_s': msg.TimeUS * 1e-6,
-            'RPM': msg.RPM
-        }
-        if msg.Instance == 7:        #bottom right
-            rpm2_data.append(row)                  
-        elif msg.Instance == 6:      #top left
-            rpm3_data.append(row)                  
-        elif msg.Instance == 5:      #bottom left
-            rpm1_data.append(row)                  
-        elif msg.Instance == 4:      #top right
-            rpm4_data.append(row)                  
-    elif msg_type == 'RCOU':
-        deflection_data.append({
-            'time_s': msg.TimeUS * 1e-6,
-            'D1': msg.C2,  #bottom left C2
-            'D2': msg.C4,  #bottom right C4
-            'D3': msg.C3,  #top left  C3
-            'D4': msg.C1   #top right C1
-        })                       
+                              
 
 dfs = {
     'xkf1': pd.DataFrame(xkf1_data),
     'att': pd.DataFrame(att_data),
-    'quat': pd.DataFrame(quat_data),
     'rate': pd.DataFrame(rate_data),
     'imu': pd.DataFrame(imu_data),
-    'arsp': pd.DataFrame(arsp_data),
-    'rpm1': pd.DataFrame(rpm1_data).rename(columns={'RPM':'RPM1'}),
-    'rpm2': pd.DataFrame(rpm2_data).rename(columns={'RPM':'RPM2'}),
-    'rpm3': pd.DataFrame(rpm3_data).rename(columns={'RPM':'RPM3'}),
-    'rpm4': pd.DataFrame(rpm4_data).rename(columns={'RPM':'RPM4'}),
-    'DEFL': pd.DataFrame(deflection_data)
+    'rpm1': pd.DataFrame(rpm1_data),
+    'rpm2': pd.DataFrame(rpm2_data),
 }
 
 for key in dfs:

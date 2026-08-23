@@ -30,20 +30,26 @@ class VehicleDynamics:
         
         total_F_fuse, total_M_fuse = self.fuse_manager.compute_total_loads(V_air, pqr_body)
 
-        F_aero = total_F_rot + total_F_wing + total_F_fuse
-        M_aero = total_M_rot + total_M_wing + total_M_fuse
+        F_aero = total_F_rot #+ total_F_wing + total_F_fuse
+        M_aero = total_M_rot #+ total_M_wing + total_M_fuse
 
         F_gravity_body = torch.matmul(R_world_to_body, self.gravity_world * self.mass)
+        pos = torch.tensor([0,-0.008,0])
+        M_gravity_body = torch.linalg.cross(pos, F_gravity_body)
+        F_extra = torch.tensor([0,0,0.0])
 
-        F_total = F_aero + F_gravity_body
+        F_total = F_aero + F_gravity_body + F_extra
+        #F_total[1] = 0  
+        #F_total = torch.tensor([0,0,0.0])
+        M_total = M_aero + M_gravity_body
+        #M_total = torch.tensor([0,0,0.0])
 
-       
         accel_linear = (F_total / self.mass) - torch.linalg.cross(pqr_body, V_body)
 
         angular_momentum = torch.matmul(self.I, pqr_body)
         M_gyro = torch.linalg.cross(pqr_body, angular_momentum)
         
-        accel_angular = torch.matmul(self.invI, (M_aero - M_gyro))
+        accel_angular = torch.matmul(self.invI, (M_total - M_gyro))
 
         return accel_linear, accel_angular, F_total, M_aero
     

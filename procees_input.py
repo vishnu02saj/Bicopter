@@ -10,17 +10,12 @@ def butter_lowpass_filter(data, cutoff, fs, order=4):
     b, a = butter(order, normal_cutoff, btype='low', analog=False)
     return filtfilt(b, a, data)
 
-def pwm_to_rad(pwm, pwm_0):
-    normalized = -0.1 * (pwm - pwm_0)
-    return normalized
-
-def process_flight_data(input_csv, output_csv, fs=200.0, target_fs = 50, fc=5.0):
+def process_flight_data(input_csv, output_csv, fs=200.0, target_fs = 50, fc=3.0):
     df = pd.read_csv(input_csv)
     dt = 1.0 / fs
     
     sensor_cols = ['AccX', 'AccY', 'AccZ', 'GyrX', 'GyrY', 'GyrZ', 'VN', 'VE', 'VD', 
-                   'qb0', 'qb1', 'qb2', 'qb3', 'RPM1', 'RPM2', 'RPM3', 'RPM4',
-                   'D1', 'D2', 'D3', 'D4', 'Roll', 'Pitch', 'Yaw', 'Airspeed']
+                   'rpm1', 'rpm2', 'P', 'Q', 'R', 'Roll', 'Pitch', 'Yaw']
     for col in sensor_cols:
         df[col] = butter_lowpass_filter(df[col].values, fc, fs)
 
@@ -41,37 +36,10 @@ def process_flight_data(input_csv, output_csv, fs=200.0, target_fs = 50, fc=5.0)
     q_ned_to_nwu = q_frd_to_flu
     processed_list = []
 
-    sum_wind_ned = np.array([0.0, 0.0, 0.0])
-    valid_wind_count = 0
-    airspeed_threshold = 12.0
 
     for _, row in df_resampled.iterrows():
-        if abs(row.Pitch) > 55 and row.Airspeed > airspeed_threshold:
-            q_frd_to_ned = [row.qb1, row.qb2, row.qb3, row.qb0] 
-            _, q_ned_to_frd = p.invertTransform([0,0,0], q_frd_to_ned)
-            
-            v_ned = [row.VN, row.VE, row.VD]
-            v_frd = p.rotateVector(q_ned_to_frd, v_ned)
-            
-            v_air_frd = [0, 0, -row.Airspeed]
-            v_air_ned = p.rotateVector(q_frd_to_ned, v_air_frd)
-            
-            wind_ned = np.array(v_ned) - np.array(v_air_ned)
-            sum_wind_ned += wind_ned
-            valid_wind_count += 1
-
-    if valid_wind_count > 0:
-        avg_wind_ned = sum_wind_ned / valid_wind_count
-        avg_wind_ned[2] = 0
-        print(f"Calculated Average Wind (NED): {avg_wind_ned.round(2)} over {valid_wind_count} valid samples.")
-    else:
-        avg_wind_ned = np.array([0.0, 0.0, 0.0])
-        print("Warning: No valid fixed-wing data found. Assuming zero wind.")
-
-
-    for _, row in df_resampled.iterrows():
-        
-        q_frd_to_ned = [row.qb1, row.qb2, row.qb3, row.qb0] 
+        q_frd_to_ned = p.getQuaternionFromEuler([row.Roll*np.pi/180, 0*np.pi/180,
+                                                  row.Yaw*np.pi/180]) 
         _, q_flu_to_ned = p.multiplyTransforms([0,0,0], q_frd_to_ned, [0,0,0], q_flu_to_frd)
         _, q_ned_to_frd = p.invertTransform([0,0,0], q_frd_to_ned)
         _, q_ned_to_flu = p.multiplyTransforms([0,0,0], q_frd_to_flu, [0,0,0], q_ned_to_frd)
@@ -83,12 +51,10 @@ def process_flight_data(input_csv, output_csv, fs=200.0, target_fs = 50, fc=5.0)
         v_frd = p.rotateVector(q_ned_to_frd, v_ned)
         v_flu = p.rotateVector(q_ned_to_flu, v_ned)
 
-        wind_flu = p.rotateVector(q_ned_to_flu, avg_wind_ned)
-
-        pqr_frd = [row.P*np.pi/180, row.Q*np.pi/180, row.R*np.pi/180]
+        pqr_frd = [row.P*np.pi/180, 0*np.pi/180, 0*np.pi/180]
         pqr_flu = p.rotateVector(q_frd_to_flu, pqr_frd)
 
-        acc_frd_in = [row.AccX, row.AccY, row.AccZ]
+        acc_frd_in = [0, row.AccY, row.AccZ]
 
         g_frd = p.rotateVector(q_ned_to_frd, [0, 0, 9.81])
         
@@ -109,18 +75,44 @@ def process_flight_data(input_csv, output_csv, fs=200.0, target_fs = 50, fc=5.0)
             'u': v_flu[0], 'v': v_flu[1], 'w': v_flu[2],
             'p': pqr_flu[0], 'q': pqr_flu[1], 'r': pqr_flu[2],
             'ax': acc_flu[0], 'ay': acc_flu[1], 'az': acc_flu[2],
-            'omega0': row.RPM1, 'omega1': row.RPM2, 'omega2': row.RPM3, 'omega3': row.RPM4,
-            'delta0': pwm_to_rad(row.D1,1390), 'delta1': pwm_to_rad(row.D2,1450), 
-            'delta2': pwm_to_rad(row.D3,1370), 'delta3': pwm_to_rad(row.D4,1575),
+            'omega0': row.rpm1, 'omega1': row.rpm2,
             'Roll': row.Roll, 'Pitch': row.Pitch, 'Yaw': row.Yaw,
-            'arsp': row.Airspeed,
-            'wind_u': wind_flu[0], 'wind_v': wind_flu[1], 'wind_w': wind_flu[2]
         })
 
     res_df = pd.DataFrame(processed_list)
     
     for axis, val in [('p','alpha_p'), ('q','alpha_q'), ('r','alpha_r')]:
         res_df[val] = np.gradient(res_df[axis], dt_new)
+
+    r_imu = np.array([0.0, 0.0, 0.10])   # IMU is 10 cm above CG (FRD)
+
+    ax_corr = []
+    ay_corr = []
+    az_corr = []
+
+    for _, row in res_df.iterrows():
+
+        omega = np.array([row.p, row.q, row.r])
+        alpha = np.array([row.alpha_p, row.alpha_q, row.alpha_r])
+
+        a_meas = np.array([row.ax, row.ay, row.az])
+
+        # Tangential acceleration
+        a_tan = np.cross(alpha, r_imu)
+
+        # Centripetal acceleration
+        a_cent = np.cross(omega, np.cross(omega, r_imu))
+
+        # Recover CG acceleration
+        a_cg = a_meas - a_tan - a_cent
+
+        ax_corr.append(a_cg[0])
+        ay_corr.append(a_cg[1])
+        az_corr.append(a_cg[2])
+
+    res_df['ax'] = ax_corr
+    res_df['ay'] = ay_corr
+    res_df['az'] = az_corr    
     
     res_df['u_d'] = np.gradient(res_df['u'], dt_new)
     res_df['v_d'] = np.gradient(res_df['v'], dt_new)
@@ -143,12 +135,12 @@ def process_flight_data(input_csv, output_csv, fs=200.0, target_fs = 50, fc=5.0)
     plt.show()
 
     plt.figure()
-    plt.plot(res_df['t'], res_df['wind_u'], label='wind u (FLU)')
-    plt.plot(res_df['t'], res_df['wind_v'], label='wind v (FLU)')
-    plt.plot(res_df['t'], res_df['wind_w'], label='wind w (FLU)')
-    plt.title("Wind Vector in Body Frame (FLU)")
+    plt.plot(res_df['t'], res_df['u'], label='u (FLU)')
+    plt.plot(res_df['t'], res_df['v'], label='v (FLU)')
+    plt.plot(res_df['t'], res_df['w'], label='w (FLU)')
+    plt.title("Vel in Body Frame (FLU)")
     plt.legend()
     plt.show()
 
 if __name__ == "__main__":
-    process_flight_data("00000053.csv", "sim_input.csv", fs=300, target_fs=10.0)
+    process_flight_data("00000023.csv", "sim_input.csv", fs=300, target_fs=50.0)

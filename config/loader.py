@@ -60,15 +60,21 @@ class Sim:
 
 
 def load_structured_config(file_path):
+
     with open(file_path, 'r') as file:
         data = yaml.safe_load(file)
-    
-    # Create instances
+
     vehicle = Vehicle(**data['vehicle'])
     flow = FlowConditions(**data['flowconditions'])
-    rotors = [Rotor(**r) for r in data['rotors']]
-    wings = [Wing(**r) for r in data['wings']]
-    fuselages = [Fuslage(**r) for r in data['fuselages']]
+
+    rotors = [Rotor(**r) for r in data.get('rotors', [])]
+
+    wings_data = data.get('wings')
+    wings = [] if not wings_data else [Wing(**w) for w in wings_data]
+
+    fuselages_data = data.get('fuselages')
+    fuselages = [] if not fuselages_data else [Fuslage(**f) for f in fuselages_data]
+
     sim = Sim(**data['sim'])
-    
+
     return vehicle, flow, rotors, wings, fuselages, sim

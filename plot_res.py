@@ -2,7 +2,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 
-df = pd.read_csv('sim_results_52.csv')
+df = pd.read_csv('sim_results.csv')
 
 t = df['t']
 ax_t = df['ax_true']
@@ -18,11 +18,11 @@ qd_p = df['alpha_q_pred']
 rd_t = df['alpha_r_true']
 rd_p = df['alpha_r_pred']
 
-plt.figure()
-plt.plot(t,ax_t,label='true')
-plt.plot(t,ax_p,label='pred')
-plt.legend()
-plt.title('ax')
+# plt.figure()
+# plt.plot(t,ax_t,label='true')
+# plt.plot(t,ax_p,label='pred')
+# plt.legend()
+# plt.title('ax')
 
 plt.figure()
 plt.plot(t,ay_t,label='true')
@@ -42,15 +42,15 @@ plt.plot(t,pd_p,label='pred')
 plt.legend()
 plt.title('pd')
 
-plt.figure()
-plt.plot(t,qd_t,label='true')
-plt.plot(t,qd_p,label='pred')
-plt.legend()
-plt.title('qd')
+# plt.figure()
+# plt.plot(t,qd_t,label='true')
+# plt.plot(t,qd_p,label='pred')
+# plt.legend()
+# plt.title('qd')
 
-plt.figure()
-plt.plot(t,rd_t,label='true')
-plt.plot(t,rd_p,label='pred')
-plt.legend()
-plt.title('rd')
+# plt.figure()
+# plt.plot(t,rd_t,label='true')
+# plt.plot(t,rd_p,label='pred')
+# plt.legend()
+# plt.title('rd')
 plt.show()
