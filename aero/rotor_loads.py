@@ -16,8 +16,6 @@ class RotorLoads:
         total_M = torch.zeros(3, device=self.device)
 
         v_inflow_list = []
-        KT = 0.098 * 1.225 * (0.3048**4) / ((2*np.pi)**2)
-        KQ= 0.0
         for i in range(len(self.rotors)):
 
             omega = Omega_list[i]

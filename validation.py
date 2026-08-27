@@ -10,11 +10,12 @@ from config.loader import load_structured_config
 from aero.read_geom import PropellerGeometry
 from aero.read_airfoil import AirfoilData
 from aero.BEMT import RotorBEMT
+from aero.simple_rotor import SimpleRotor
 from aero.LLT import WingLLT
 from aero.rotor_loads import RotorLoads
 from aero.wing_loads import WingLoads
 from aero.fuselage_loads import FlatPlateFuselage, FuselageLoads
-from Bicopter.vehicle_load_validation import VehicleDynamics
+from vehicle_load_validation import VehicleDynamics
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Quadrotor Biplane Simulator")
@@ -49,15 +50,16 @@ def main():
         af1 = AirfoilData(f"aero/airfoils/{r_cfg.airfoil_1}")
         af2 = AirfoilData(f"aero/airfoils/{r_cfg.airfoil_2}")
         
-        solver = RotorBEMT(
-            geom, af1, af2, 
-            r_cfg.r_cut * IN_TO_M, 
-            r_cfg.r_trans1 * IN_TO_M, 
-            r_cfg.r_trans2 * IN_TO_M,
-            r_cfg.B,
-            r_cfg.Npsi
-        )
-        
+        # solver = RotorBEMT(
+        #     geom, af1, af2, 
+        #     r_cfg.r_cut * IN_TO_M, 
+        #     r_cfg.r_trans1 * IN_TO_M, 
+        #     r_cfg.r_trans2 * IN_TO_M,
+        #     r_cfg.B,
+        #     r_cfg.Npsi
+        # )
+        solver = SimpleRotor(Kt=0.00002624594, Kq=0.0,
+                                      device=device)  # Use SimpleRotor for testing        
         instantiated_rotors.append(solver)
         pos = (torch.tensor(r_cfg.position, device=device, dtype=dtype) - cg) * IN_TO_M
         r_positions.append(pos)
