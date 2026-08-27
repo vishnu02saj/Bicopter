@@ -1,4 +1,11 @@
-# main.py
+#!/usr/bin/env python3
+
+import os
+# Force OpenGL 3.3 and GLSL 1.50 override BEFORE importing pybullet
+os.environ["MESA_GL_VERSION_OVERRIDE"] = "3.3"
+os.environ["MESA_GLSL_VERSION_OVERRIDE"] = "150"
+
+
 import argparse
 import numpy as np
 import torch
@@ -11,6 +18,7 @@ from config.loader import load_structured_config
 from aero.read_geom import PropellerGeometry
 from aero.read_airfoil import AirfoilData
 from aero.BEMT import RotorBEMT
+from aero.simple_rotor import SimpleRotor
 from aero.LLT import WingLLT
 from aero.rotor_loads import RotorLoads
 from aero.wing_loads import WingLoads
@@ -45,16 +53,18 @@ def build_managers(rotors_cfg, wings_cfg, fuselages, flow, cg, device, dtype):
         af1 = AirfoilData(f"aero/airfoils/{r_cfg.airfoil_1}", device=device)
         af2 = AirfoilData(f"aero/airfoils/{r_cfg.airfoil_2}", device=device)
 
-        solver = RotorBEMT(
-            geom, af1, af2,
-            r_cfg.r_cut * IN_TO_M,
-            r_cfg.r_trans1 * IN_TO_M,
-            r_cfg.r_trans2 * IN_TO_M,
-            r_cfg.B,
-            r_cfg.Npsi,
-            rho=flow.density,
-            device=device,
-        )
+        # solver = RotorBEMT(
+        #     geom, af1, af2,
+        #     r_cfg.r_cut * IN_TO_M,
+        #     r_cfg.r_trans1 * IN_TO_M,
+        #     r_cfg.r_trans2 * IN_TO_M,
+        #     r_cfg.B,
+        #     r_cfg.Npsi,
+        #     rho=flow.density,
+        #     device=device,
+        # )
+        solver = SimpleRotor(Kt=0.00002624594, Kq=0.0,
+                                              device=device)  # Use SimpleRotor for testing      
         instantiated_rotors.append(solver)
         pos = (torch.tensor(r_cfg.position, device=device, dtype=dtype) - cg) * IN_TO_M
         r_positions.append(pos)
