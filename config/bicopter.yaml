@@ -53,6 +53,6 @@ fuselages:
 sim:
   device: 'cpu'
   dt: 0.002
-  duration: 5.0
+  duration: 10.0
   gravity: 9.81
   gui: true

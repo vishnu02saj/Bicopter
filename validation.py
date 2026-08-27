@@ -14,7 +14,7 @@ from aero.LLT import WingLLT
 from aero.rotor_loads import RotorLoads
 from aero.wing_loads import WingLoads
 from aero.fuselage_loads import FlatPlateFuselage, FuselageLoads
-from vehicle_load import VehicleDynamics
+from Bicopter.vehicle_load_validation import VehicleDynamics
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Quadrotor Biplane Simulator")

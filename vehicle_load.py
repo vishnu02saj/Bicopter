@@ -11,47 +11,33 @@ class VehicleDynamics:
         
         self.mass = vehicle_params.mass
         
-        inertia_flat = torch.tensor(vehicle_params.inertia, device=device, dtype=self.dtype)
-        self.I = inertia_flat.view(3, 3)
-        self.invI = torch.linalg.inv(self.I)
+        # We store inertia for reference, but PyBullet will handle the actual dynamics
+        self.inertia_flat = torch.tensor(vehicle_params.inertia, device=device, dtype=self.dtype)
 
-        self.gravity_mag = 9.81
-        self.gravity_world = torch.tensor([0, 0, -self.gravity_mag], device=device, dtype=self.dtype)
+    def compute_aero_loads(self, V_body, pqr_body, Omega_list, deltas, V_wind_body):
+        # FIX: Aerodynamic solvers expect the velocity of the vehicle relative to the air
+        V_air = V_body - V_wind_body 
 
-    def compute_accelerations(self, V_body, pqr_body, Omega_list, deltas, R_world_to_body, V_wind_body):
-        V_air = -V_body + V_wind_body
+        # 1. Rotors
         total_F_rot, total_M_rot, v_inflow_list = self.rotor_manager.compute_rotor_loads(
             V_air, pqr_body, Omega_list
         )
 
+        # 2. Wings
         total_F_wing, total_M_wing = self.wing_manager.compute_wing_loads(
             V_air, pqr_body, v_inflow_list, deltas
         )
         
+        # 3. Fuselage
         total_F_fuse, total_M_fuse = self.fuse_manager.compute_total_loads(V_air, pqr_body)
 
-        F_aero = total_F_rot #+ total_F_wing + total_F_fuse
-        M_aero = total_M_rot #+ total_M_wing + total_M_fuse
+        # 4. Total Aerodynamics
+        # Uncomment wing and fuse when you are ready to include them
+        F_aero = total_F_rot # + total_F_wing + total_F_fuse
+        M_aero = total_M_rot # + total_M_wing + total_M_fuse
 
-        F_gravity_body = torch.matmul(R_world_to_body, self.gravity_world * self.mass)
-        pos = torch.tensor([0,-0.008,0])
-        M_gravity_body = torch.linalg.cross(pos, F_gravity_body)
-        F_extra = torch.tensor([0,0,0.0])
+        # Note: We removed gravity calculations! PyBullet applies gravity automatically 
+        # to the rigid body. If you have a specific CG offset (like your [0, -0.004, 0]), 
+        # it is better to define that offset directly in PyBullet's URDF or multibody creation.
 
-        F_total = F_aero + F_gravity_body + F_extra
-        #F_total[1] = 0  
-        #F_total = torch.tensor([0,0,0.0])
-        M_total = M_aero + M_gravity_body
-        #M_total = torch.tensor([0,0,0.0])
-
-        accel_linear = (F_total / self.mass) - torch.linalg.cross(pqr_body, V_body)
-
-        angular_momentum = torch.matmul(self.I, pqr_body)
-        M_gyro = torch.linalg.cross(pqr_body, angular_momentum)
-        
-        accel_angular = torch.matmul(self.invI, (M_total - M_gyro))
-
-        return accel_linear, accel_angular, F_total, M_aero
-    
-
-   
+        return F_aero, M_aero

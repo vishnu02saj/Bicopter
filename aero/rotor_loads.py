@@ -22,22 +22,18 @@ class RotorLoads:
 
             omega = Omega_list[i]
 
-            # thrust magnitude
-            T = KT * omega**2
-
-            # reaction torque
-            Q = KQ * omega**2
+            res = self.rotors[i].solve(Omega=omega, rotation=self.rotations[i])
 
             # rotor-frame force
             F_local = torch.tensor(
-                [0.0, 0.0, T],
+                [0.0, 0.0, res['Fz']],
                 dtype=torch.float32,
                 device=self.device
             )
 
             # rotor-frame moment
             M_local = torch.tensor(
-                [0.0, 0.0, self.rotations[i] * Q],
+                [0.0, 0.0, res['Mz']],
                 dtype=torch.float32,
                 device=self.device
             )
