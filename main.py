@@ -171,12 +171,14 @@ def main():
     col = p.createCollisionShape(p.GEOM_BOX, halfExtents=[0.4, 0.4, 0.05])
     vis = p.createVisualShape(p.GEOM_BOX, halfExtents=[0.4, 0.4, 0.05],
                               rgbaColor=[0.2, 0.4, 0.9, 1])
-    start_pos = [0, 0, 2.0]
+    start_pos = [0, 0, 0]
+    start_orn = [0, 0, 0, 1]  # identity quaternion: roll=pitch=yaw=0
     body = p.createMultiBody(
         baseMass=vehicle_cfg.mass,
         baseCollisionShapeIndex=col,
         baseVisualShapeIndex=vis,
         basePosition=start_pos,
+        baseOrientation=start_orn,
     )
     p.changeDynamics(body, -1, localInertiaDiagonal=[Ixx, Iyy, Izz])
 

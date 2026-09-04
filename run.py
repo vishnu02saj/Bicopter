@@ -1,130 +1,194 @@
 #!/usr/bin/env python3
-import time
-import math
+
+import argparse
+import json
 import socket
 import struct
-import json
-import argparse
+import sys
+import time
+import pandas as pd
 
-from vehicle import BicopterSim   # keep this file with your aero + pybullet logic
-
-GRAVITY_MSS = 9.80665
+from vehicle import BicopterSim
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="ArduPilot SITL bridge for BicopterSim")
-    parser.add_argument("--config", type=str, required=True, help="Path to aircraft YAML")
-    parser.add_argument("--port", type=int, default=9002, help="UDP port for SITL")
+    parser = argparse.ArgumentParser(
+        description="ArduPilot SITL bridge for BicopterSim"
+    )
+    parser.add_argument(
+        "--config", type=str, required=True, help="Path to aircraft YAML"
+    )
+    parser.add_argument(
+        "--port", type=int, default=9002, help="UDP port for SITL"
+    )
+    parser.add_argument(
+        "--output-log",
+        type=str,
+        default="sim_log.csv",
+        help="Path to save CSV telemetry log on shutdown",
+    )
     return parser.parse_args()
+
+
+def to_list(val):
+    """Safely converts NumPy arrays, tuples, or scalar values into JSON-serializable Python structures."""
+    if hasattr(val, "tolist"):
+        return val.tolist()
+    if isinstance(val, (list, tuple)):
+        return list(val)
+    return val
 
 
 def main():
     args = parse_args()
 
-    # --- Init simulation (BicopterSim from sim_vehicle.py) ---
+    # ---------------------------------------------------------
+    # Initialize simulator
+    # ---------------------------------------------------------
     sim = BicopterSim(config_path=args.config)
 
-    # --- UDP communication setup (pattern from robot.py) [1] ---
+    # ---------------------------------------------------------
+    # UDP communication
+    # ---------------------------------------------------------
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind(('', args.port))
+    sock.bind(("", args.port))
     sock.settimeout(0.1)
+
     print(f"Listening for SITL on UDP port {args.port}")
 
+    # ---------------------------------------------------------
+    # SITL packet state & Lockstep tracking
+    # ---------------------------------------------------------
     last_SITL_frame = -1
     connected = False
+
     frame_count = 0
     frame_time = time.time()
     print_frame_count = 1000
 
-
-    parse_format = 'HHI16H'
+    parse_format = "HHI16H"
+    expected_size = struct.calcsize(parse_format)
     magic = 18458
 
-    # --- Main loop (mirrors robot.py) [1] ---
-    while True:
-        try:
-            data, address = sock.recvfrom(100)
-        except Exception:
-            time.sleep(0.01)
-            continue
+    logs = []
 
-        if len(data) != struct.calcsize(parse_format):
-            print(f"Bad packet size: {len(data)}")
-            continue
+    try:
+        while True:
+            try:
+                data, address = sock.recvfrom(100)
+            except socket.timeout:
+                continue
+            except OSError:
+                time.sleep(0.01)
+                continue
 
-        decoded = struct.unpack(parse_format, data)
-        if decoded[0] != magic:
-            print(f"Incorrect magic: {decoded[0]}")
-            continue
+            # Validate packet size
+            if len(data) != expected_size:
+                print(f"Bad packet size: {len(data)}")
+                continue
 
-        frame_number = decoded[2]
-        pwm = decoded[3:]  # 16-channel PWM array
+            # Decode SITL packet header
+            decoded = struct.unpack(parse_format, data)
+            if decoded[0] != magic:
+                print(f"Incorrect magic: {decoded[0]}")
+                continue
 
-        # Frame continuity / reset logic [1]
-        if frame_number < last_SITL_frame:
-            sim.reset()
-            print("Controller reset")
-        elif frame_number != last_SITL_frame + 1 and connected:
-            print(f"Missed {frame_number - last_SITL_frame - 1} frames")
+            frame_rate = decoded[1]
+            frame_number = decoded[2]
+            pwm = decoded[3:]
+            #print('PWM:', pwm)
 
-        last_SITL_frame = frame_number
+            # Synchronize simulator timestep with SITL target rate
+            if frame_rate > 0:
+                sim.dt = 1.0 / float(frame_rate)
 
-        if not connected:
-            connected = True
-            print(f"Connected to {address}")
+            # -----------------------------------------------------
+            # Lockstep: advance physics ONLY on new frames
+            # -----------------------------------------------------
+            if frame_number != last_SITL_frame:
+                if frame_number < last_SITL_frame:
+                    sim.reset()
+                    print(
+                        f"Controller reset: {last_SITL_frame} -> {frame_number}"
+                    )
+                elif frame_number != last_SITL_frame + 1 and connected:
+                    missed = frame_number - last_SITL_frame - 1
+                    print(f"Missed {missed} frames")
 
-        frame_count += 1
+                last_SITL_frame = frame_number
 
-        # --- physics_step: PWM -> controls -> step sim ---
-        print(f"PWM: {pwm}")  # optional debug print
-        sim.pwm_to_controls(pwm)  # map PWM to rotors / control surfaces
-        phys_time, gyro, accel, pos, euler, velo = sim.step()
+                # Apply controls and advance simulation time deterministically
+                sim.pwm_to_controls(pwm)
+                phys_time, gyro, accel, pos, euler, velo = sim.step()
 
-        # Build JSON payload (same pattern as robot.py) [1]
-        json_data = {
-            "timestamp": phys_time,
-            "imu": {
-                "gyro": gyro,
-                "accel_body": accel
-            },
-            "position": pos,
-            "attitude": euler,
-            "velocity": velo
-        }
+                # Log state record
+                logs.append(
+                    {
+                        "t": phys_time,
+                        "x": pos[0],
+                        "y": pos[1],
+                        "z": pos[2],
+                        "roll": euler[0],
+                        "pitch": euler[1],
+                        "yaw": euler[2],
+                        "u": velo[0],
+                        "v": velo[1],
+                        "w": velo[2],
+                        "p": gyro[0],
+                        "q": gyro[1],
+                        "r": gyro[2],
+                        "ax": accel[0],
+                        "ay": accel[1],
+                        "az": accel[2],
+                    }
+                )
 
-        sock.sendto(
-            (json.dumps(json_data, separators=(',', ':')) + "\n").encode("ascii"),
-            address
-        )
+            if not connected:
+                connected = True
+                print(f"Connected to SITL at {address}")
 
-        # Optional performance print
-        if frame_count % print_frame_count == 0:
-            now = time.time()
-            total_time = now - frame_time
-            #print(f"{print_frame_count / total_time:.2f} fps "
-            #      f"T={phys_time:.3f} dt={total_time:.3f}")
-            frame_time = now
+            frame_count += 1
 
-        import pandas as pd
+            # -----------------------------------------------------
+            # Send sensor/state data back to ArduPilot
+            # -----------------------------------------------------
+            json_data = {
+                "timestamp": float(phys_time),
+                "imu": {
+                    "gyro": to_list(gyro),
+                    "accel_body": to_list(accel),
+                },
+                "position": to_list(pos),
+                "attitude": to_list(euler),
+                "velocity": to_list(velo),
+            }
 
-        logs = []
+            sock.sendto(
+                (json.dumps(json_data, separators=(",", ":")) + "\n").encode(
+                    "ascii"
+                ),
+                address,
+            )
 
-        ...
-        # inside main loop, after sim.step(...)
-        phys_time, gyro, accel, pos, euler, velo = sim.step()
+            # Periodic performance diagnostic output
+            if frame_count % print_frame_count == 0:
+                now = time.time()
+                total_time = now - frame_time
+                print(
+                    f"Packets: {print_frame_count / total_time:.2f} Hz | "
+                    f"SimTime: {phys_time:.3f} | sim_dt: {sim.dt:.6f}"
+                )
+                frame_time = now
 
-        logs.append({
-            "t": phys_time,
-            "x": pos[0], "y": pos[1], "z": pos[2],
-            "roll": euler[0], "pitch": euler[1], "yaw": euler[2],
-            "u": velo[0], "v": velo[1], "w": velo[2],
-            "p": gyro[0], "q": gyro[1], "r": gyro[2],
-            "ax": accel[0], "ay": accel[1], "az": accel[2],
-        })
-
-        ...
-        # after the loop or on some termination condition:
-        pd.DataFrame(logs).to_csv("sitl_log.csv", index=False)    
+    except KeyboardInterrupt:
+        print("\nSimulation stopped by user.")
+    finally:
+        if logs:
+            print(f"Saving {len(logs)} telemetry records to {args.output_log}...")
+            df = pd.DataFrame(logs)
+            df.to_csv(args.output_log, index=False)
+            print("Log saved successfully.")
+        sock.close()
 
 
 if __name__ == "__main__":
