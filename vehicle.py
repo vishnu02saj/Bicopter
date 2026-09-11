@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 import os
 
-# Force OpenGL 3.3 and GLSL 1.50 override BEFORE importing pybullet
+# Force Mesa CPU software rendering to eliminate VMware GPU glitches
+os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"
 os.environ["MESA_GL_VERSION_OVERRIDE"] = "3.3"
-os.environ["MESA_GLSL_VERSION_OVERRIDE"] = "150"
+os.environ["MESA_GLSL_VERSION_OVERRIDE"] = "330"
 
+import atexit
+import csv
 import math
 import numpy as np
 import torch
@@ -25,6 +28,7 @@ from aero.rotor_loads import RotorLoads
 from aero.wing_loads import WingLoads
 from aero.fuselage_loads import FlatPlateFuselage, FuselageLoads
 from vehicle_load import VehicleDynamics
+from aero.motor import MotorDynamics
 
 
 # ================================================================
@@ -165,24 +169,6 @@ def build_managers(
             Kq=0.0,
             device=device
         )
-
-        # --------------------------------------------------------
-        # BEMT alternative
-        # --------------------------------------------------------
-        #
-        # solver = RotorBEMT(
-        #     geom,
-        #     af1,
-        #     af2,
-        #     r_cfg.r_cut * IN_TO_M,
-        #     r_cfg.r_trans1 * IN_TO_M,
-        #     r_cfg.r_trans2 * IN_TO_M,
-        #     r_cfg.B,
-        #     r_cfg.Npsi,
-        #     rho=flow.density,
-        #     device=device,
-        # )
-        # --------------------------------------------------------
 
         instantiated_rotors.append(solver)
 
@@ -342,7 +328,7 @@ def build_managers(
 
 class BicopterSim:
 
-    def __init__(self, config_path):
+    def __init__(self, config_path, log_filename="pybullet_sim_log.csv"):
 
         self.config_path = config_path
 
@@ -398,6 +384,22 @@ class BicopterSim:
             fuse_manager,
             device=self.device
         )
+
+        # ========================================================
+        # MOTOR DYNAMICS INITIALIZATION
+        # ========================================================
+
+        # Individual Motor Dynamics for Rotor 0 and Rotor 1
+        self.motors = [
+            MotorDynamics(tau=0.1, max_accel=1500.0, device=self.device),
+            MotorDynamics(tau=0.1, max_accel=1500.0, device=self.device)
+        ]
+
+        # Target commanded speeds [rad/s]
+        self.Omega_cmd_list = np.array([0.0, 0.0], dtype=np.float64)
+
+        # Realized/actual rotor angular velocities [rad/s]
+        self.Omega_list = np.array([0.0, 0.0], dtype=np.float64)
 
         # ========================================================
         # PYBULLET INITIALIZATION
@@ -460,49 +462,31 @@ class BicopterSim:
             )
 
         # ========================================================
-        # VEHICLE BODY
-        # ========================================================
-
-        I = self.vehicle_cfg.inertia
-
-        Ixx = I[0]
-        Iyy = I[4]
-        Izz = I[8]
-
-        col = p.createCollisionShape(
-            p.GEOM_BOX,
-            halfExtents=[0.4, 0.4, 0.05]
-        )
-
-        vis = p.createVisualShape(
-            p.GEOM_BOX,
-            halfExtents=[0.4, 0.4, 0.05],
-            rgbaColor=[0.2, 0.4, 0.9, 1.0],
-        )
-
-        # ========================================================
-        # INITIAL POSITION
+        # VEHICLE BODY (LOAD URDF & OVERRIDE DYNAMICS)
         # ========================================================
 
         start_pos = [0.0, 0.0, 0.1]
         start_orn = [0.0, 0.0, 0.0, 1.0]
 
-        self.body = p.createMultiBody(
-            baseMass=self.vehicle_cfg.mass,
-            baseCollisionShapeIndex=col,
-            baseVisualShapeIndex=vis,
+        # Load URDF file
+        self.body = p.loadURDF(
+            "config/bicopter.urdf",
             basePosition=start_pos,
             baseOrientation=start_orn,
+            useFixedBase=False
         )
+
+        # Override mass and inertia from vehicle_cfg
+        I = self.vehicle_cfg.inertia
+        Ixx = float(I[0])
+        Iyy = float(I[4])
+        Izz = float(I[8])
 
         p.changeDynamics(
             self.body,
-            -1,
-            localInertiaDiagonal=[
-                Ixx,
-                Iyy,
-                Izz
-            ]
+            -1,  # -1 targets the base link
+            mass=float(self.vehicle_cfg.mass),
+            localInertiaDiagonal=[Ixx, Iyy, Izz]
         )
 
         # ========================================================
@@ -520,18 +504,43 @@ class BicopterSim:
             dtype=self.dtype
         )
 
-        # Rotor angular velocities [rad/s]
-        self.Omega_list = np.array(
-            [0.0, 0.0],
-            dtype=np.float64
-        )
-
         # Control surface deflections
         self.deltas = torch.zeros(
             4,
             device=self.device,
             dtype=self.dtype
         )
+
+        # ========================================================
+        # DATA LOGGER INITIALIZATION
+        # ========================================================
+
+        self.log_filename = log_filename
+        self.log_file = open(self.log_filename, mode="w", newline="")
+        self.csv_writer = csv.writer(self.log_file)
+
+        # Write CSV Header (omega_0 & omega_1 log ACTUAL realistic RPM)
+        self.csv_writer.writerow([
+            "time",
+            "pos_x", "pos_y", "pos_z",
+            "orn_x", "orn_y", "orn_z", "orn_w",
+            "lin_vel_x", "lin_vel_y", "lin_vel_z",
+            "ang_vel_x", "ang_vel_y", "ang_vel_z",
+            "F_aero_x", "F_aero_y", "F_aero_z",
+            "M_aero_x", "M_aero_y", "M_aero_z",
+            "omega_0", "omega_1"
+        ])
+        self.log_file.flush()
+
+        # Register exit hook to ensure log file is properly closed on Ctrl+C
+        atexit.register(self.close_log)
+
+    def close_log(self):
+        """Flushes and closes the CSV log file gracefully."""
+        if hasattr(self, 'log_file') and not self.log_file.closed:
+            self.log_file.flush()
+            self.log_file.close()
+            print(f"\n[BicopterSim] Data log successfully saved to: {self.log_filename}")
 
     # ============================================================
     # RESET
@@ -541,8 +550,8 @@ class BicopterSim:
 
         p.resetBasePositionAndOrientation(
             self.body,
-            [0.0, 0.0,0.1],
-            [0.0, 0.0, 0.0,1.0]
+            [0.0, 0.0, 0.1],
+            [0.0, 0.0, 0.0, 1.0]
         )
 
         p.resetBaseVelocity(
@@ -555,10 +564,12 @@ class BicopterSim:
 
         self.last_velocity_ap = None
 
-        self.Omega_list = np.array(
-            [0.0, 0.0],
-            dtype=np.float64
-        )
+        # Reset motor internal dynamic states
+        for motor in self.motors:
+            motor.reset(initial_Omega=0.0)
+
+        self.Omega_cmd_list = np.array([0.0, 0.0], dtype=np.float64)
+        self.Omega_list = np.array([0.0, 0.0], dtype=np.float64)
 
         self.deltas.zero_()
 
@@ -571,14 +582,15 @@ class BicopterSim:
             rpm = float(pwm_value) * slope - intercept
             return max(0.0, rpm)
 
-        # SITL motor 0 & 1 mapping
-        rpm0 = pwm_to_rpm(pwm[1], 8.2494, 7894.8)
-        rpm1 = pwm_to_rpm(pwm[0], 8.1751, 7795.2)
+        # SITL motor 0 & 1 mapping to commanded RPM
+        rpm0_cmd = pwm_to_rpm(pwm[1], 8.175, 7795.2)
+        rpm1_cmd = pwm_to_rpm(pwm[0], 8.2494, 7894.8)
 
-        omega0 = rpm0 * 2.0 * math.pi / 60.0
-        omega1 = rpm1 * 2.0 * math.pi / 60.0
+        omega0_cmd = rpm0_cmd * 2.0 * math.pi / 60.0
+        omega1_cmd = rpm1_cmd * 2.0 * math.pi / 60.0
 
-        self.Omega_list = np.array([omega0, omega1], dtype=np.float64)
+        # Store commanded speeds; motor dynamics will step toward these
+        self.Omega_cmd_list = np.array([omega0_cmd, omega1_cmd], dtype=np.float64)
         self.deltas.zero_()
 
     # ============================================================
@@ -602,37 +614,68 @@ class BicopterSim:
 
         # Run physics sub-steps
         for _ in range(substeps):
+            # Advance motor dynamics to update realized physical rotor speeds
+            omega0_actual = self.motors[0].step(self.Omega_cmd_list[0], actual_substep_dt).item()
+            omega1_actual = self.motors[1].step(self.Omega_cmd_list[1], actual_substep_dt).item()
+            self.Omega_list = np.array([omega0_actual, omega1_actual], dtype=np.float64)
+
             # Read state before applying force
             pos_b, orn_b = p.getBasePositionAndOrientation(self.body)
             lin_v_b, ang_v_b = p.getBaseVelocity(self.body)
 
-            # Compute and apply aero loads
+            # Compute and apply aero loads using true/realized rotor speeds
             mat = p.getMatrixFromQuaternion(orn_b)
             R_w2b = torch.tensor(mat, device=self.device, dtype=self.dtype).view(3, 3).t()
             V_body = R_w2b @ torch.tensor(lin_v_b, device=self.device, dtype=self.dtype)
             pqr_body = R_w2b @ torch.tensor(ang_v_b, device=self.device, dtype=self.dtype)
 
-            F_aero, M_aero = self.vehicle.compute_aero_loads(
-                V_body, pqr_body, self.Omega_list, self.deltas, self.V_wind_body
-            )
+            with torch.no_grad():
+                F_aero, M_aero = self.vehicle.compute_aero_loads(
+                    V_body, pqr_body, self.Omega_list, self.deltas, self.V_wind_body
+                )
+
+            f_list = F_aero.cpu().numpy().tolist()
+            m_list = M_aero.cpu().numpy().tolist()
 
             p.applyExternalForce(
                 self.body,
                 -1,
-                forceObj=F_aero.detach().cpu().numpy().tolist(),
+                forceObj=f_list,
                 posObj=[0, 0, 0],
                 flags=p.LINK_FRAME
             )
             p.applyExternalTorque(
                 self.body,
                 -1,
-                torqueObj=M_aero.detach().cpu().numpy().tolist(),
+                torqueObj=m_list,
                 flags=p.LINK_FRAME
             )
+            # Apply linear velocity damping along body Y-axis - Temporary
+            c_y_drag = 0.03  # Adjust drag coefficient
+            c_y_damp = 2.0  # Adjust damping coefficient
+            vy = float(V_body[1])  # Body Y-axis velocity (m/s)
+            # Direction-preserving quadratic drag force
+            f_drag_y = -0.5 * 1.225 * c_y_drag * vy * abs(vy)
+            f_damp_y = -c_y_damp * vy
+            p.applyExternalForce(self.body, -1, forceObj=[0.0, f_damp_y+f_drag_y, 0.0], posObj=[0,0,0], flags=p.LINK_FRAME)
+
+            # ====================================================
+            # DATA LOGGING ENTRY (Logs ACTUAL Realized Rotor Speeds)
+            # ====================================================
+            self.csv_writer.writerow([
+                self.time_now,
+                pos_b[0], pos_b[1], pos_b[2],
+                orn_b[0], orn_b[1], orn_b[2], orn_b[3],
+                lin_v_b[0], lin_v_b[1], lin_v_b[2],
+                ang_v_b[0], ang_v_b[1], ang_v_b[2],
+                f_list[0], f_list[1], f_list[2],
+                m_list[0], m_list[1], m_list[2],
+                self.Omega_list[0], self.Omega_list[1]
+            ])
+            self.log_file.flush()
 
             p.stepSimulation()
-
-        self.time_now += target_dt
+            self.time_now += actual_substep_dt
 
         # ========================================================
         # READ STATE AFTER PHYSICS STEP
@@ -699,18 +742,18 @@ class BicopterSim:
         accel = vector3_to_tuple(accel_ap_body)
         position = vector3_to_tuple(position_ap)
         velocity = vector3_to_tuple(velocity_ap)
+        quaternion = (
+            float(q_ap[0]),  # w
+            float(q_ap[1]),  # x
+            float(q_ap[2]),  # y
+            float(q_ap[3])   # z
+        )
 
-        # attitude = (
-        #     float(math.degrees(roll)),
-        #     float(math.degrees(pitch)),
-        #     float(math.degrees(yaw))
-        # )
         attitude = (
-                    float(roll),
-                    float(pitch),
-                    float(yaw)
-                )
-        
+            float(roll),
+            float(pitch),
+            float(yaw)
+        )
 
         return (
             self.time_now,
@@ -718,5 +761,6 @@ class BicopterSim:
             accel,
             position,
             attitude,
-            velocity
+            velocity,
+            quaternion
         )

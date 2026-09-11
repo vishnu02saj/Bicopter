@@ -119,7 +119,7 @@ def main():
 
                 # Apply controls and advance simulation time deterministically
                 sim.pwm_to_controls(pwm)
-                phys_time, gyro, accel, pos, euler, velo = sim.step()
+                phys_time, gyro, accel, pos, euler, velo, quaternion = sim.step()
 
                 # Log state record
                 logs.append(
@@ -161,6 +161,7 @@ def main():
                 "position": to_list(pos),
                 "attitude": to_list(euler),
                 "velocity": to_list(velo),
+                #"quaternion": to_list(quaternion),
             }
 
             sock.sendto(

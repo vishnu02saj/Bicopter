@@ -19,15 +19,15 @@ class FlatPlateFuselage:
         cl = 2.5 * torch.sin(alpha) * torch.cos(alpha)
         cd0 = 0.2
         cd = cd0 + 2.0 * torch.sin(alpha)**2 + 2.0 * torch.sin(beta)**2
-        cy_coeff = 2.0 * torch.sin(beta) 
+        cy_coeff = -0.3 * torch.sign(torch.sin(beta))#2.0 * torch.sin(beta) 
 
         
         dLift = q * self.S * cl
         dDrag = q * self.S * cd
         
-        Fx = dLift * torch.sin(alpha) - dDrag * torch.cos(alpha)
+        Fx = torch.tensor(0.0, device=self.device)#dLift * torch.sin(alpha) - dDrag * torch.cos(alpha)
         Fy = q * self.S * cy_coeff 
-        Fz = dLift * torch.cos(alpha) + dDrag * torch.sin(alpha)
+        Fz = torch.tensor(0.0, device=self.device)#dLift * torch.cos(alpha) + dDrag * torch.sin(alpha)
         
         My = torch.tensor(0.0, device=self.device)
         Mz = torch.tensor(0.0, device=self.device)

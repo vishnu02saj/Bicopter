@@ -33,8 +33,8 @@ class VehicleDynamics:
 
         # 4. Total Aerodynamics
         # Uncomment wing and fuse when you are ready to include them
-        F_aero = total_F_rot # + total_F_wing + total_F_fuse
-        M_aero = total_M_rot # + total_M_wing + total_M_fuse
+        F_aero = total_F_rot  #+ total_F_fuse #+ total_F_wing 
+        M_aero = total_M_rot  #+ total_M_fuse #+ total_M_wing
 
         # Note: We removed gravity calculations! PyBullet applies gravity automatically 
         # to the rigid body. If you have a specific CG offset (like your [0, -0.004, 0]), 
