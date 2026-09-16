@@ -117,13 +117,18 @@ def main():
 
                 last_SITL_frame = frame_number
 
+                # Capture wall-clock system time
+                sys_time = time.time()
+
                 # Apply controls and advance simulation time deterministically
                 sim.pwm_to_controls(pwm)
                 phys_time, gyro, accel, pos, euler, velo, quaternion = sim.step()
 
-                # Log state record
+                # Log state record with system time and sim time
                 logs.append(
                     {
+                        "sys_time": sys_time,
+                        "sim_time": phys_time,
                         "t": phys_time,
                         "x": pos[0],
                         "y": pos[1],
