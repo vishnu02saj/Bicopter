@@ -584,6 +584,7 @@ class BicopterSim:
 
         # SITL motor 0 & 1 mapping to commanded RPM
         rpm0_cmd = pwm_to_rpm(pwm[1], 8.175, 7795.2)
+        #rpm1_cmd = pwm_to_rpm(pwm[0], 8.175, 7795.2)
         rpm1_cmd = pwm_to_rpm(pwm[0], 8.2494, 7894.8)
 
         omega0_cmd = rpm0_cmd * 2.0 * math.pi / 60.0
@@ -652,7 +653,7 @@ class BicopterSim:
             )
             # Apply linear velocity damping along body Y-axis - Temporary
             c_y_drag = 0.03  # Adjust drag coefficient
-            c_y_damp = 2.0  # Adjust damping coefficient
+            c_y_damp = 5.0  # Adjust damping coefficient
             vy = float(V_body[1])  # Body Y-axis velocity (m/s)
             # Direction-preserving quadratic drag force
             f_drag_y = -0.5 * 1.225 * c_y_drag * vy * abs(vy)
