@@ -391,8 +391,8 @@ class BicopterSim:
 
         # Individual Motor Dynamics for Rotor 0 and Rotor 1
         self.motors = [
-            MotorDynamics(tau=0.05, max_accel=1500.0, device=self.device),
-            MotorDynamics(tau=0.05, max_accel=1500.0, device=self.device)
+            MotorDynamics(tau=0.05, max_accel=9e6, device=self.device),
+            MotorDynamics(tau=0.05, max_accel=9e6, device=self.device)
         ]
 
         # Target commanded speeds [rad/s]
