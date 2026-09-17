@@ -391,12 +391,15 @@ class BicopterSim:
 
         # Individual Motor Dynamics for Rotor 0 and Rotor 1
         self.motors = [
-            MotorDynamics(tau=0.1, max_accel=1500.0, device=self.device),
-            MotorDynamics(tau=0.1, max_accel=1500.0, device=self.device)
+            MotorDynamics(tau=0.05, max_accel=1500.0, device=self.device),
+            MotorDynamics(tau=0.05, max_accel=1500.0, device=self.device)
         ]
 
         # Target commanded speeds [rad/s]
         self.Omega_cmd_list = np.array([0.0, 0.0], dtype=np.float64)
+
+        # PWM values paired with Omega_cmd_list after SITL channel reordering.
+        self.motor_pwm_list = np.array([0.0, 0.0], dtype=np.float64)
 
         # Realized/actual rotor angular velocities [rad/s]
         self.Omega_list = np.array([0.0, 0.0], dtype=np.float64)
@@ -519,7 +522,7 @@ class BicopterSim:
         self.log_file = open(self.log_filename, mode="w", newline="")
         self.csv_writer = csv.writer(self.log_file)
 
-        # Write CSV Header (omega_0 & omega_1 log ACTUAL realistic RPM)
+        # omega_0 and omega_1 are realized rotor angular speeds in rad/s.
         self.csv_writer.writerow([
             "time",
             "pos_x", "pos_y", "pos_z",
@@ -528,6 +531,8 @@ class BicopterSim:
             "ang_vel_x", "ang_vel_y", "ang_vel_z",
             "F_aero_x", "F_aero_y", "F_aero_z",
             "M_aero_x", "M_aero_y", "M_aero_z",
+            "pwm_0", "pwm_1",
+            "omega_cmd_0", "omega_cmd_1",
             "omega_0", "omega_1"
         ])
         self.log_file.flush()
@@ -570,6 +575,7 @@ class BicopterSim:
 
         self.Omega_cmd_list = np.array([0.0, 0.0], dtype=np.float64)
         self.Omega_list = np.array([0.0, 0.0], dtype=np.float64)
+        self.motor_pwm_list = np.array([0.0, 0.0], dtype=np.float64)
 
         self.deltas.zero_()
 
@@ -583,8 +589,7 @@ class BicopterSim:
             return max(0.0, rpm)
 
         # SITL motor 0 & 1 mapping to commanded RPM
-        rpm0_cmd = pwm_to_rpm(pwm[1], 8.175, 7795.2)
-        #rpm1_cmd = pwm_to_rpm(pwm[0], 8.175, 7795.2)
+        rpm0_cmd = pwm_to_rpm(pwm[1], 8.2494, 7894.8)
         rpm1_cmd = pwm_to_rpm(pwm[0], 8.2494, 7894.8)
 
         omega0_cmd = rpm0_cmd * 2.0 * math.pi / 60.0
@@ -592,6 +597,7 @@ class BicopterSim:
 
         # Store commanded speeds; motor dynamics will step toward these
         self.Omega_cmd_list = np.array([omega0_cmd, omega1_cmd], dtype=np.float64)
+        self.motor_pwm_list = np.array([pwm[1], pwm[0]], dtype=np.float64)
         self.deltas.zero_()
 
     # ============================================================
@@ -651,17 +657,8 @@ class BicopterSim:
                 torqueObj=m_list,
                 flags=p.LINK_FRAME
             )
-            # Apply linear velocity damping along body Y-axis - Temporary
-            c_y_drag = 0.03  # Adjust drag coefficient
-            c_y_damp = 5.0  # Adjust damping coefficient
-            vy = float(V_body[1])  # Body Y-axis velocity (m/s)
-            # Direction-preserving quadratic drag force
-            f_drag_y = -0.5 * 1.225 * c_y_drag * vy * abs(vy)
-            f_damp_y = -c_y_damp * vy
-            p.applyExternalForce(self.body, -1, forceObj=[0.0, f_damp_y+f_drag_y, 0.0], posObj=[0,0,0], flags=p.LINK_FRAME)
-
             # ====================================================
-            # DATA LOGGING ENTRY (Logs ACTUAL Realized Rotor Speeds)
+            # DATA LOGGING ENTRY (commanded and realized speeds are rad/s)
             # ====================================================
             self.csv_writer.writerow([
                 self.time_now,
@@ -671,6 +668,8 @@ class BicopterSim:
                 ang_v_b[0], ang_v_b[1], ang_v_b[2],
                 f_list[0], f_list[1], f_list[2],
                 m_list[0], m_list[1], m_list[2],
+                self.motor_pwm_list[0], self.motor_pwm_list[1],
+                self.Omega_cmd_list[0], self.Omega_cmd_list[1],
                 self.Omega_list[0], self.Omega_list[1]
             ])
             self.log_file.flush()

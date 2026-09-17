@@ -27,6 +27,12 @@ def parse_args():
         default="sim_log.csv",
         help="Path to save CSV telemetry log on shutdown",
     )
+    parser.add_argument(
+        "--physics-log",
+        type=str,
+        default="pybullet_sim_log.csv",
+        help="Path for high-rate motor, force, and PyBullet state telemetry",
+    )
     return parser.parse_args()
 
 
@@ -45,7 +51,7 @@ def main():
     # ---------------------------------------------------------
     # Initialize simulator
     # ---------------------------------------------------------
-    sim = BicopterSim(config_path=args.config)
+    sim = BicopterSim(config_path=args.config, log_filename=args.physics_log)
 
     # ---------------------------------------------------------
     # UDP communication
