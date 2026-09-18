@@ -391,8 +391,8 @@ class BicopterSim:
 
         # Individual Motor Dynamics for Rotor 0 and Rotor 1
         self.motors = [
-            MotorDynamics(tau=0.05, max_accel=9e6, device=self.device),
-            MotorDynamics(tau=0.05, max_accel=9e6, device=self.device)
+            MotorDynamics(tau=0.16, max_accel=2000, device=self.device),
+            MotorDynamics(tau=0.16, max_accel=2000, device=self.device)
         ]
 
         # Target commanded speeds [rad/s]
@@ -589,7 +589,8 @@ class BicopterSim:
             return max(0.0, rpm)
 
         # SITL motor 0 & 1 mapping to commanded RPM
-        rpm0_cmd = pwm_to_rpm(pwm[1], 8.2494, 7894.8)
+        rpm0_cmd = pwm_to_rpm(pwm[1], 8.1750, 7795.2)
+        #rpm0_cmd = pwm_to_rpm(pwm[1], 8.2494, 7894.8)
         rpm1_cmd = pwm_to_rpm(pwm[0], 8.2494, 7894.8)
 
         omega0_cmd = rpm0_cmd * 2.0 * math.pi / 60.0
