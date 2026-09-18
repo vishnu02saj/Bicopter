@@ -579,6 +579,35 @@ class BicopterSim:
 
         self.deltas.zero_()
 
+    def _enforce_planar_constraint(self):
+        """Project the vehicle onto its mechanical Y-Z/roll motion space.
+
+        The physical test article is mechanically constrained to translation in
+        Y/Z and rotation about body X.  Projecting the Bullet state every
+        substep matches that mechanism and Isaac's explicit planar constraint;
+        very large out-of-plane inertias alone still permit numerical drift.
+        """
+        pos, orn = p.getBasePositionAndOrientation(self.body)
+        lin_vel, ang_vel = p.getBaseVelocity(self.body)
+        roll = p.getEulerFromQuaternion(orn)[0]
+
+        constrained_pos = [0.0, pos[1], pos[2]]
+        constrained_orn = p.getQuaternionFromEuler([roll, 0.0, 0.0])
+        constrained_lin_vel = [0.0, lin_vel[1], lin_vel[2]]
+        constrained_ang_vel = [ang_vel[0], 0.0, 0.0]
+
+        p.resetBasePositionAndOrientation(
+            self.body,
+            constrained_pos,
+            constrained_orn,
+        )
+        p.resetBaseVelocity(
+            self.body,
+            constrained_lin_vel,
+            constrained_ang_vel,
+        )
+        return constrained_pos, constrained_orn, constrained_lin_vel, constrained_ang_vel
+
     # ============================================================
     # PWM -> ROTOR SPEED
     # ============================================================
@@ -588,10 +617,11 @@ class BicopterSim:
             rpm = float(pwm_value) * slope - intercept
             return max(0.0, rpm)
 
-        # SITL motor 0 & 1 mapping to commanded RPM
-        rpm0_cmd = pwm_to_rpm(pwm[1], 8.1750, 7795.2)
-        #rpm0_cmd = pwm_to_rpm(pwm[1], 8.2494, 7894.8)
-        rpm1_cmd = pwm_to_rpm(pwm[0], 8.2494, 7894.8)
+        # Use the symmetric calibration from the Isaac training configuration.
+        # Keep the SITL channel reordering: pwm[1] drives rotor 0 and pwm[0]
+        # drives rotor 1.
+        rpm0_cmd = pwm_to_rpm(pwm[1], 8.2494, 7894.79)
+        rpm1_cmd = pwm_to_rpm(pwm[0], 8.2494, 7894.79)
 
         omega0_cmd = rpm0_cmd * 2.0 * math.pi / 60.0
         omega1_cmd = rpm1_cmd * 2.0 * math.pi / 60.0
@@ -622,6 +652,10 @@ class BicopterSim:
 
         # Run physics sub-steps
         for _ in range(substeps):
+            # Match the vehicle's mechanical constraint and Isaac's projection
+            # before calculating body-frame loads.
+            self._enforce_planar_constraint()
+
             # Advance motor dynamics to update realized physical rotor speeds
             omega0_actual = self.motors[0].step(self.Omega_cmd_list[0], actual_substep_dt).item()
             omega1_actual = self.motors[1].step(self.Omega_cmd_list[1], actual_substep_dt).item()
@@ -676,6 +710,9 @@ class BicopterSim:
             self.log_file.flush()
 
             p.stepSimulation()
+            # Project once more so the state returned to ArduPilot never
+            # contains a one-substep out-of-plane excursion.
+            self._enforce_planar_constraint()
             self.time_now += actual_substep_dt
 
         # ========================================================
