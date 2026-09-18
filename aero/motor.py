@@ -11,10 +11,16 @@ class MotorDynamics:
         self.tau = torch.as_tensor(tau, dtype=torch.float32, device=device)
         self.max_accel = torch.as_tensor(max_accel, dtype=torch.float32, device=device)
         self.Omega = torch.as_tensor(initial_Omega, dtype=torch.float32, device=device)
+        self.last_target_accel = torch.zeros((), dtype=torch.float32, device=device)
+        self.last_applied_accel = torch.zeros((), dtype=torch.float32, device=device)
+        self.last_slew_limited = False
 
     def reset(self, initial_Omega=0.0):
         """Resets rotor speed state."""
         self.Omega = torch.as_tensor(initial_Omega, dtype=torch.float32, device=self.device)
+        self.last_target_accel.zero_()
+        self.last_applied_accel.zero_()
+        self.last_slew_limited = False
 
     def step(self, Omega_cmd, dt):
         """
@@ -29,6 +35,9 @@ class MotorDynamics:
 
         # Clamp acceleration to realistic physical saturation limits
         dOmega_clamped = torch.clamp(dOmega_target, min=-self.max_accel, max=self.max_accel)
+        self.last_target_accel.copy_(dOmega_target)
+        self.last_applied_accel.copy_(dOmega_clamped)
+        self.last_slew_limited = bool(torch.abs(dOmega_target) > self.max_accel)
 
         # Euler step update
         self.Omega = torch.clamp(self.Omega + dOmega_clamped * dt, min=0.0)

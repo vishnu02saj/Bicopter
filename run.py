@@ -124,17 +124,27 @@ def main():
                 last_SITL_frame = frame_number
 
                 # Capture wall-clock system time
-                sys_time = time.time()
+                sys_time_ns = time.time_ns()
+                sys_time = sys_time_ns * 1e-9
 
                 # Apply controls and advance simulation time deterministically
-                sim.pwm_to_controls(pwm)
+                sim.pwm_to_controls(
+                    pwm,
+                    frame_number=frame_number,
+                    frame_rate_hz=frame_rate,
+                    wall_timestamp=sys_time,
+                    wall_timestamp_ns=sys_time_ns,
+                )
                 phys_time, gyro, accel, pos, euler, velo, quaternion = sim.step()
 
                 # Log state record with system time and sim time
                 logs.append(
                     {
                         "sys_time": sys_time,
+                        "sys_time_ns": sys_time_ns,
                         "sim_time": phys_time,
+                        "sitl_frame": frame_number,
+                        "sitl_frame_rate_hz": frame_rate,
                         "t": phys_time,
                         "x": pos[0],
                         "y": pos[1],
@@ -151,6 +161,15 @@ def main():
                         "ax": accel[0],
                         "ay": accel[1],
                         "az": accel[2],
+                        **{f"sitl_pwm_{index}": value for index, value in enumerate(pwm)},
+                        "motor_pwm_0": sim.motor_pwm_list[0],
+                        "motor_pwm_1": sim.motor_pwm_list[1],
+                        "omega_cmd_0": sim.Omega_cmd_list[0],
+                        "omega_cmd_1": sim.Omega_cmd_list[1],
+                        "omega_0": sim.Omega_list[0],
+                        "omega_1": sim.Omega_list[1],
+                        "slew_limited_0": int(sim.motors[0].last_slew_limited),
+                        "slew_limited_1": int(sim.motors[1].last_slew_limited),
                     }
                 )
 
