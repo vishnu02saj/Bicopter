@@ -328,7 +328,7 @@ def build_managers(
 
 class BicopterSim:
 
-    def __init__(self, config_path, log_filename="pybullet_sim_log.csv"):
+    def __init__(self, config_path, log_filename=None):
 
         self.config_path = config_path
 
@@ -354,8 +354,11 @@ class BicopterSim:
             dtype=self.dtype
         )
 
-        # Physics resolution timestep
-        self.dt = float(self.sim_cfg.dt)
+        # Fixed integration resolution.  SITL frames may cover multiple of these
+        # steps, but must never overwrite this configured value.
+        self.physics_dt = float(self.sim_cfg.dt)
+        if self.physics_dt <= 0.0:
+            raise ValueError("sim.dt must be greater than zero")
 
         self.use_gui = self.sim_cfg.gui
 
@@ -451,7 +454,7 @@ class BicopterSim:
             -self.sim_cfg.gravity
         )
 
-        p.setTimeStep(self.dt)
+        p.setTimeStep(self.physics_dt)
 
         p.setRealTimeSimulation(0)
 
@@ -527,11 +530,19 @@ class BicopterSim:
         # ========================================================
 
         self.log_filename = log_filename
-        self.log_file = open(self.log_filename, mode="w", newline="")
-        self.csv_writer = csv.writer(self.log_file)
+        self.log_file = None
+        self.csv_writer = None
+        self._physics_rows_since_flush = 0
+
+        # High-rate Bullet logging is optional: the bridge already writes the
+        # lower-rate SITL telemetry stream.  Avoid disk and CPU overhead unless
+        # a physics log was explicitly requested.
+        if self.log_filename is not None:
+            self.log_file = open(self.log_filename, mode="w", newline="")
+            self.csv_writer = csv.writer(self.log_file)
 
         # omega_0 and omega_1 are realized rotor angular speeds in rad/s.
-        self.csv_writer.writerow([
+            self.csv_writer.writerow([
             "time",
             "wall_timestamp", "wall_timestamp_ns",
             "sitl_frame", "sitl_frame_rate_hz",
@@ -551,16 +562,15 @@ class BicopterSim:
             "omega_applied_accel_0", "omega_applied_accel_1",
             "slew_limited_0", "slew_limited_1",
             "rotor_thrust_0", "rotor_thrust_1",
-        ])
-        self.log_file.flush()
-        self._physics_rows_since_flush = 0
+            ])
+            self.log_file.flush()
 
         # Register exit hook to ensure log file is properly closed on Ctrl+C
         atexit.register(self.close_log)
 
     def close_log(self):
         """Flushes and closes the CSV log file gracefully."""
-        if hasattr(self, 'log_file') and not self.log_file.closed:
+        if self.log_file is not None and not self.log_file.closed:
             self.log_file.flush()
             self.log_file.close()
             print(f"\n[BicopterSim] Data log successfully saved to: {self.log_filename}")
@@ -680,14 +690,16 @@ class BicopterSim:
 
     def step(self, dt=None):
         """
-        Advance physics by 'dt' seconds (if provided) or fallback to 'self.dt'.
+        Advance physics by 'dt' seconds (if provided) or by ``physics_dt``.
         Supports sub-stepping if the requested dt is larger than the physics timestep.
         """
         # Determine target step time requested by caller/SITL
-        target_dt = float(dt) if (dt is not None and dt > 0) else self.dt
+        target_dt = float(dt) if (dt is not None and dt > 0) else self.physics_dt
 
-        # Calculate number of sub-steps needed to reach target_dt using self.dt resolution
-        substeps = max(1, int(round(target_dt / self.dt)))
+        # Never integrate with a step larger than the configured physics
+        # resolution.  A faster SITL frame is still represented exactly with a
+        # smaller final step instead of delaying the controller.
+        substeps = max(1, int(math.ceil(target_dt / self.physics_dt)))
         actual_substep_dt = target_dt / substeps
 
         # Update PyBullet timestep if it changed
@@ -753,7 +765,8 @@ class BicopterSim:
             # ====================================================
             # DATA LOGGING ENTRY (commanded and realized speeds are rad/s)
             # ====================================================
-            self.csv_writer.writerow([
+            if self.csv_writer is not None:
+                self.csv_writer.writerow([
                 self.time_now,
                 self.sitl_wall_timestamp, self.sitl_wall_timestamp_ns,
                 self.sitl_frame_number, self.sitl_frame_rate_hz,
@@ -773,11 +786,11 @@ class BicopterSim:
                 applied_accel[0], applied_accel[1],
                 slew_limited[0], slew_limited[1],
                 rotor_thrust[0], rotor_thrust[1],
-            ])
-            self._physics_rows_since_flush += 1
-            if self._physics_rows_since_flush >= 100:
-                self.log_file.flush()
-                self._physics_rows_since_flush = 0
+                ])
+                self._physics_rows_since_flush += 1
+                if self._physics_rows_since_flush >= 100:
+                    self.log_file.flush()
+                    self._physics_rows_since_flush = 0
 
             p.stepSimulation()
             # Project once more so the state returned to ArduPilot never

@@ -1,4 +1,5 @@
 import yaml
+import torch
 from dataclasses import dataclass
 from typing import List
 
@@ -59,6 +60,25 @@ class Sim:
     
 
 
+def resolve_torch_device(requested_device: str) -> torch.device:
+    """Resolve the configured compute device and fail clearly when unavailable.
+
+    ``cpu``, ``cuda`` (or ``cuda:N``), and ``auto`` are accepted in the YAML.
+    ``auto`` prefers CUDA when it is available and otherwise uses CPU.
+    """
+    requested = str(requested_device).strip().lower()
+    if requested == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    device = torch.device(requested)
+    if device.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError(
+            f"Configured device '{requested_device}', but CUDA is not available. "
+            "Set sim.device to 'cpu' or 'auto', or install a CUDA-enabled PyTorch build."
+        )
+    return device
+
+
 def load_structured_config(file_path):
 
     with open(file_path, 'r') as file:
@@ -76,5 +96,6 @@ def load_structured_config(file_path):
     fuselages = [] if not fuselages_data else [Fuslage(**f) for f in fuselages_data]
 
     sim = Sim(**data['sim'])
+    sim.device = resolve_torch_device(sim.device)
 
     return vehicle, flow, rotors, wings, fuselages, sim
