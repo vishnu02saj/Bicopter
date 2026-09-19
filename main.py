@@ -15,10 +15,7 @@ import time
 
 # Custom Aero Imports
 from config.loader import load_structured_config
-from aero.read_geom import PropellerGeometry
-from aero.read_airfoil import AirfoilData
-from aero.BEMT import RotorBEMT
-from aero.simple_rotor import SimpleRotor
+from aero.rotor_factory import build_rotor_solver
 from aero.LLT import WingLLT
 from aero.rotor_loads import RotorLoads
 from aero.wing_loads import WingLoads
@@ -43,28 +40,13 @@ def get_rotation_matrix(euler_deg, device):
     return torch.tensor(mat, device=device, dtype=torch.float32).view(3, 3)
 
 
-def build_managers(rotors_cfg, wings_cfg, fuselages, flow, cg, device, dtype):
+def build_managers(rotors_cfg, wings_cfg, fuselages, flow, cg, device, dtype, rotor_model="simple"):
     IN_TO_M = 0.0254
 
     # ---------------- Rotors ----------------
     instantiated_rotors, r_positions, r_orientations, r_rotations = [], [], [], []
     for r_cfg in rotors_cfg:
-        geom = PropellerGeometry(f"aero/propeller/{r_cfg.geometry}", Nr=r_cfg.Nbet, device=device)
-        af1 = AirfoilData(f"aero/airfoils/{r_cfg.airfoil_1}", device=device)
-        af2 = AirfoilData(f"aero/airfoils/{r_cfg.airfoil_2}", device=device)
-
-        # solver = RotorBEMT(
-        #     geom, af1, af2,
-        #     r_cfg.r_cut * IN_TO_M,
-        #     r_cfg.r_trans1 * IN_TO_M,
-        #     r_cfg.r_trans2 * IN_TO_M,
-        #     r_cfg.B,
-        #     r_cfg.Npsi,
-        #     rho=flow.density,
-        #     device=device,
-        # )
-        solver = SimpleRotor(Kt=0.00002624594, Kq=0.0,
-                                              device=device)  # Use SimpleRotor for testing      
+        solver = build_rotor_solver(r_cfg, flow, rotor_model, device=device)
         instantiated_rotors.append(solver)
         pos = (torch.tensor(r_cfg.position, device=device, dtype=dtype) - cg) * IN_TO_M
         r_positions.append(pos)
@@ -134,7 +116,7 @@ def main():
     cg = torch.tensor(vehicle_cfg.cg, device=device, dtype=dtype)
 
     rotor_manager, wing_manager, fuse_manager = build_managers(
-        rotors_cfg, wings_cfg, fuselages, flow, cg, device, dtype
+        rotors_cfg, wings_cfg, fuselages, flow, cg, device, dtype, sim.rotor_model
     )
 
     vehicle = VehicleDynamics(

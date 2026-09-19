@@ -19,10 +19,7 @@ from pymavlink.rotmat import Vector3
 
 # Custom Aero Imports
 from config.loader import load_structured_config
-from aero.read_geom import PropellerGeometry
-from aero.read_airfoil import AirfoilData
-from aero.simple_rotor import SimpleRotor
-from aero.BEMT import RotorBEMT
+from aero.rotor_factory import build_rotor_solver
 from aero.LLT import WingLLT
 from aero.rotor_loads import RotorLoads
 from aero.wing_loads import WingLoads
@@ -128,7 +125,8 @@ def build_managers(
     flow,
     cg,
     device,
-    dtype
+    dtype,
+    rotor_model="simple",
 ):
 
     IN_TO_M = 0.0254
@@ -144,31 +142,7 @@ def build_managers(
 
     for r_cfg in rotors_cfg:
 
-        geom = PropellerGeometry(
-            f"aero/propeller/{r_cfg.geometry}",
-            Nr=r_cfg.Nbet,
-            device=device
-        )
-
-        af1 = AirfoilData(
-            f"aero/airfoils/{r_cfg.airfoil_1}",
-            device=device
-        )
-
-        af2 = AirfoilData(
-            f"aero/airfoils/{r_cfg.airfoil_2}",
-            device=device
-        )
-
-        # --------------------------------------------------------
-        # Simple rotor for testing
-        # --------------------------------------------------------
-
-        solver = SimpleRotor(
-            Kt=0.00002624594,
-            Kq=0.0,
-            device=device
-        )
+        solver = build_rotor_solver(r_cfg, flow, rotor_model, device=device)
 
         instantiated_rotors.append(solver)
 
@@ -377,7 +351,8 @@ class BicopterSim:
             self.flow,
             self.cg,
             self.device,
-            self.dtype
+            self.dtype,
+            self.sim_cfg.rotor_model,
         )
 
         self.vehicle = VehicleDynamics(
@@ -394,8 +369,16 @@ class BicopterSim:
 
         # Individual Motor Dynamics for Rotor 0 and Rotor 1
         self.motors = [
-            MotorDynamics(tau=0.16, max_accel=2000, device=self.device),
-            MotorDynamics(tau=0.16, max_accel=2000, device=self.device)
+            MotorDynamics(
+                tau=self.sim_cfg.motor.tau,
+                max_accel=self.sim_cfg.motor.max_accel,
+                device=self.device,
+            ),
+            MotorDynamics(
+                tau=self.sim_cfg.motor.tau,
+                max_accel=self.sim_cfg.motor.max_accel,
+                device=self.device,
+            ),
         ]
 
         # Target commanded speeds [rad/s]
@@ -744,9 +727,8 @@ class BicopterSim:
             f_list = F_aero.cpu().numpy().tolist()
             m_list = M_aero.cpu().numpy().tolist()
             rotor_thrust = [
-                float(self.vehicle.rotor_manager.rotors[index].Kt.item())
-                * self.Omega_list[index] ** 2
-                for index in range(2)
+                float(result["Fz"].item())
+                for result in self.vehicle.rotor_manager.last_results
             ]
 
             p.applyExternalForce(

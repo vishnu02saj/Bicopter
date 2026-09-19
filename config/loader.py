@@ -1,6 +1,6 @@
 import yaml
 import torch
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List
 
 @dataclass
@@ -30,6 +30,9 @@ class Rotor:
     geometry: str
     airfoil_1: str
     airfoil_2: str
+    # Used only by the ``simple`` model; values may differ per rotor.
+    kt: float = 0.00002624594
+    kq: float = 0.0
 
 @dataclass
 class Wing:
@@ -50,6 +53,13 @@ class Fuslage:
     area: float
     length: float   
 
+
+@dataclass
+class MotorConfig:
+    """Shared first-order motor/ESC dynamics parameters."""
+    tau: float = 0.16
+    max_accel: float = 2000.0
+
 @dataclass
 class Sim:
     device: str
@@ -57,6 +67,8 @@ class Sim:
     duration: float
     gravity: float
     gui: bool
+    rotor_model: str = "simple"
+    motor: MotorConfig = field(default_factory=MotorConfig)
     
 
 
@@ -96,6 +108,8 @@ def load_structured_config(file_path):
     fuselages = [] if not fuselages_data else [Fuslage(**f) for f in fuselages_data]
 
     sim = Sim(**data['sim'])
+    if isinstance(sim.motor, dict):
+        sim.motor = MotorConfig(**sim.motor)
     sim.device = resolve_torch_device(sim.device)
 
     return vehicle, flow, rotors, wings, fuselages, sim

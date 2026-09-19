@@ -7,10 +7,7 @@ from pathlib import Path
 
 # Custom Aero Imports
 from config.loader import load_structured_config
-from aero.read_geom import PropellerGeometry
-from aero.read_airfoil import AirfoilData
-from aero.BEMT import RotorBEMT
-from aero.simple_rotor import SimpleRotor
+from aero.rotor_factory import build_rotor_solver
 from aero.LLT import WingLLT
 from aero.rotor_loads import RotorLoads
 from aero.wing_loads import WingLoads
@@ -46,20 +43,7 @@ def main():
     r_rotations = []
 
     for r_cfg in rotors_cfg:
-        geom = PropellerGeometry(f"aero/propeller/{r_cfg.geometry}", Nr=r_cfg.Nbet)
-        af1 = AirfoilData(f"aero/airfoils/{r_cfg.airfoil_1}")
-        af2 = AirfoilData(f"aero/airfoils/{r_cfg.airfoil_2}")
-        
-        # solver = RotorBEMT(
-        #     geom, af1, af2, 
-        #     r_cfg.r_cut * IN_TO_M, 
-        #     r_cfg.r_trans1 * IN_TO_M, 
-        #     r_cfg.r_trans2 * IN_TO_M,
-        #     r_cfg.B,
-        #     r_cfg.Npsi
-        # )
-        solver = SimpleRotor(Kt=0.00002624594, Kq=0.0,
-                                      device=device)  # Use SimpleRotor for testing        
+        solver = build_rotor_solver(r_cfg, flow, sim.rotor_model, device=device)
         instantiated_rotors.append(solver)
         pos = (torch.tensor(r_cfg.position, device=device, dtype=dtype) - cg) * IN_TO_M
         r_positions.append(pos)
@@ -170,4 +154,4 @@ def main():
     print(f"Validation results saved to {args.output}")
 
 if __name__ == "__main__":
-    main()    
+    main()
