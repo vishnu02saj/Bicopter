@@ -328,7 +328,7 @@ def build_managers(
 
 class BicopterSim:
 
-    def __init__(self, config_path, log_filename="pybullet_sim_log.csv"):
+    def __init__(self, config_path, log_filename=None):
 
         self.config_path = config_path
 
@@ -354,8 +354,11 @@ class BicopterSim:
             dtype=self.dtype
         )
 
-        # Physics resolution timestep
-        self.dt = float(self.sim_cfg.dt)
+        # Fixed integration resolution.  SITL frames may cover multiple of these
+        # steps, but must never overwrite this configured value.
+        self.physics_dt = float(self.sim_cfg.dt)
+        if self.physics_dt <= 0.0:
+            raise ValueError("sim.dt must be greater than zero")
 
         self.use_gui = self.sim_cfg.gui
 
@@ -404,6 +407,14 @@ class BicopterSim:
         # Realized/actual rotor angular velocities [rad/s]
         self.Omega_list = np.array([0.0, 0.0], dtype=np.float64)
 
+        # Metadata for aligning each physics sample with the SITL actuator
+        # packet and the ROS controller log through wall time.
+        self.sitl_frame_number = -1
+        self.sitl_frame_rate_hz = 0
+        self.sitl_wall_timestamp = 0.0
+        self.sitl_wall_timestamp_ns = 0
+        self.sitl_pwm_outputs = np.zeros(16, dtype=np.float64)
+
         # ========================================================
         # PYBULLET INITIALIZATION
         # ========================================================
@@ -443,7 +454,7 @@ class BicopterSim:
             -self.sim_cfg.gravity
         )
 
-        p.setTimeStep(self.dt)
+        p.setTimeStep(self.physics_dt)
 
         p.setRealTimeSimulation(0)
 
@@ -519,30 +530,47 @@ class BicopterSim:
         # ========================================================
 
         self.log_filename = log_filename
-        self.log_file = open(self.log_filename, mode="w", newline="")
-        self.csv_writer = csv.writer(self.log_file)
+        self.log_file = None
+        self.csv_writer = None
+        self._physics_rows_since_flush = 0
+
+        # High-rate Bullet logging is optional: the bridge already writes the
+        # lower-rate SITL telemetry stream.  Avoid disk and CPU overhead unless
+        # a physics log was explicitly requested.
+        if self.log_filename is not None:
+            self.log_file = open(self.log_filename, mode="w", newline="")
+            self.csv_writer = csv.writer(self.log_file)
 
         # omega_0 and omega_1 are realized rotor angular speeds in rad/s.
-        self.csv_writer.writerow([
+            self.csv_writer.writerow([
             "time",
+            "wall_timestamp", "wall_timestamp_ns",
+            "sitl_frame", "sitl_frame_rate_hz",
+            "substep_index", "substep_count", "substep_dt_s",
             "pos_x", "pos_y", "pos_z",
             "orn_x", "orn_y", "orn_z", "orn_w",
             "lin_vel_x", "lin_vel_y", "lin_vel_z",
             "ang_vel_x", "ang_vel_y", "ang_vel_z",
             "F_aero_x", "F_aero_y", "F_aero_z",
             "M_aero_x", "M_aero_y", "M_aero_z",
+            *[f"sitl_pwm_{index}" for index in range(16)],
             "pwm_0", "pwm_1",
             "omega_cmd_0", "omega_cmd_1",
-            "omega_0", "omega_1"
-        ])
-        self.log_file.flush()
+            "omega_0", "omega_1",
+            "omega_error_0", "omega_error_1",
+            "omega_target_accel_0", "omega_target_accel_1",
+            "omega_applied_accel_0", "omega_applied_accel_1",
+            "slew_limited_0", "slew_limited_1",
+            "rotor_thrust_0", "rotor_thrust_1",
+            ])
+            self.log_file.flush()
 
         # Register exit hook to ensure log file is properly closed on Ctrl+C
         atexit.register(self.close_log)
 
     def close_log(self):
         """Flushes and closes the CSV log file gracefully."""
-        if hasattr(self, 'log_file') and not self.log_file.closed:
+        if self.log_file is not None and not self.log_file.closed:
             self.log_file.flush()
             self.log_file.close()
             print(f"\n[BicopterSim] Data log successfully saved to: {self.log_filename}")
@@ -576,29 +604,84 @@ class BicopterSim:
         self.Omega_cmd_list = np.array([0.0, 0.0], dtype=np.float64)
         self.Omega_list = np.array([0.0, 0.0], dtype=np.float64)
         self.motor_pwm_list = np.array([0.0, 0.0], dtype=np.float64)
+        self.sitl_frame_number = -1
+        self.sitl_frame_rate_hz = 0
+        self.sitl_wall_timestamp = 0.0
+        self.sitl_wall_timestamp_ns = 0
+        self.sitl_pwm_outputs.fill(0.0)
 
         self.deltas.zero_()
+
+    def _enforce_planar_constraint(self):
+        """Project the vehicle onto its mechanical Y-Z/roll motion space.
+
+        The physical test article is mechanically constrained to translation in
+        Y/Z and rotation about body X.  Projecting the Bullet state every
+        substep matches that mechanism and Isaac's explicit planar constraint;
+        very large out-of-plane inertias alone still permit numerical drift.
+        """
+        pos, orn = p.getBasePositionAndOrientation(self.body)
+        lin_vel, ang_vel = p.getBaseVelocity(self.body)
+        roll = p.getEulerFromQuaternion(orn)[0]
+
+        constrained_pos = [0.0, pos[1], pos[2]]
+        constrained_orn = p.getQuaternionFromEuler([roll, 0.0, 0.0])
+        constrained_lin_vel = [0.0, lin_vel[1], lin_vel[2]]
+        constrained_ang_vel = [ang_vel[0], 0.0, 0.0]
+
+        p.resetBasePositionAndOrientation(
+            self.body,
+            constrained_pos,
+            constrained_orn,
+        )
+        p.resetBaseVelocity(
+            self.body,
+            constrained_lin_vel,
+            constrained_ang_vel,
+        )
+        return constrained_pos, constrained_orn, constrained_lin_vel, constrained_ang_vel
 
     # ============================================================
     # PWM -> ROTOR SPEED
     # ============================================================
 
-    def pwm_to_controls(self, pwm):
+    def pwm_to_controls(
+        self,
+        pwm,
+        frame_number=None,
+        frame_rate_hz=None,
+        wall_timestamp=None,
+        wall_timestamp_ns=None,
+    ):
         def pwm_to_rpm(pwm_value, slope, intercept):
             rpm = float(pwm_value) * slope - intercept
             return max(0.0, rpm)
 
-        # SITL motor 0 & 1 mapping to commanded RPM
-        rpm0_cmd = pwm_to_rpm(pwm[1], 8.1750, 7795.2)
-        #rpm0_cmd = pwm_to_rpm(pwm[1], 8.2494, 7894.8)
-        rpm1_cmd = pwm_to_rpm(pwm[0], 8.2494, 7894.8)
+        raw_pwm = np.asarray(pwm, dtype=np.float64).reshape(-1)
+        self.sitl_pwm_outputs.fill(0.0)
+        copied_outputs = min(len(raw_pwm), len(self.sitl_pwm_outputs))
+        self.sitl_pwm_outputs[:copied_outputs] = raw_pwm[:copied_outputs]
+        if frame_number is not None:
+            self.sitl_frame_number = int(frame_number)
+        if frame_rate_hz is not None:
+            self.sitl_frame_rate_hz = int(frame_rate_hz)
+        if wall_timestamp is not None:
+            self.sitl_wall_timestamp = float(wall_timestamp)
+        if wall_timestamp_ns is not None:
+            self.sitl_wall_timestamp_ns = int(wall_timestamp_ns)
+
+        # Use the symmetric calibration from the Isaac training configuration.
+        # Keep the SITL channel reordering: pwm[1] drives rotor 0 and pwm[0]
+        # drives rotor 1.
+        rpm0_cmd = pwm_to_rpm(raw_pwm[1], 8.2494, 7894.79)
+        rpm1_cmd = pwm_to_rpm(raw_pwm[0], 8.2494, 7894.79)
 
         omega0_cmd = rpm0_cmd * 2.0 * math.pi / 60.0
         omega1_cmd = rpm1_cmd * 2.0 * math.pi / 60.0
 
         # Store commanded speeds; motor dynamics will step toward these
         self.Omega_cmd_list = np.array([omega0_cmd, omega1_cmd], dtype=np.float64)
-        self.motor_pwm_list = np.array([pwm[1], pwm[0]], dtype=np.float64)
+        self.motor_pwm_list = np.array([raw_pwm[1], raw_pwm[0]], dtype=np.float64)
         self.deltas.zero_()
 
     # ============================================================
@@ -607,25 +690,41 @@ class BicopterSim:
 
     def step(self, dt=None):
         """
-        Advance physics by 'dt' seconds (if provided) or fallback to 'self.dt'.
+        Advance physics by 'dt' seconds (if provided) or by ``physics_dt``.
         Supports sub-stepping if the requested dt is larger than the physics timestep.
         """
         # Determine target step time requested by caller/SITL
-        target_dt = float(dt) if (dt is not None and dt > 0) else self.dt
+        target_dt = float(dt) if (dt is not None and dt > 0) else self.physics_dt
 
-        # Calculate number of sub-steps needed to reach target_dt using self.dt resolution
-        substeps = max(1, int(round(target_dt / self.dt)))
+        # Never integrate with a step larger than the configured physics
+        # resolution.  A faster SITL frame is still represented exactly with a
+        # smaller final step instead of delaying the controller.
+        substeps = max(1, int(math.ceil(target_dt / self.physics_dt)))
         actual_substep_dt = target_dt / substeps
 
         # Update PyBullet timestep if it changed
         p.setTimeStep(actual_substep_dt)
 
         # Run physics sub-steps
-        for _ in range(substeps):
+        for substep_index in range(substeps):
+            # Match the vehicle's mechanical constraint and Isaac's projection
+            # before calculating body-frame loads.
+            self._enforce_planar_constraint()
+
             # Advance motor dynamics to update realized physical rotor speeds
             omega0_actual = self.motors[0].step(self.Omega_cmd_list[0], actual_substep_dt).item()
             omega1_actual = self.motors[1].step(self.Omega_cmd_list[1], actual_substep_dt).item()
             self.Omega_list = np.array([omega0_actual, omega1_actual], dtype=np.float64)
+            omega_error = self.Omega_cmd_list - self.Omega_list
+            target_accel = np.array(
+                [motor.last_target_accel.item() for motor in self.motors],
+                dtype=np.float64,
+            )
+            applied_accel = np.array(
+                [motor.last_applied_accel.item() for motor in self.motors],
+                dtype=np.float64,
+            )
+            slew_limited = [int(motor.last_slew_limited) for motor in self.motors]
 
             # Read state before applying force
             pos_b, orn_b = p.getBasePositionAndOrientation(self.body)
@@ -644,6 +743,11 @@ class BicopterSim:
 
             f_list = F_aero.cpu().numpy().tolist()
             m_list = M_aero.cpu().numpy().tolist()
+            rotor_thrust = [
+                float(self.vehicle.rotor_manager.rotors[index].Kt.item())
+                * self.Omega_list[index] ** 2
+                for index in range(2)
+            ]
 
             p.applyExternalForce(
                 self.body,
@@ -661,21 +765,37 @@ class BicopterSim:
             # ====================================================
             # DATA LOGGING ENTRY (commanded and realized speeds are rad/s)
             # ====================================================
-            self.csv_writer.writerow([
+            if self.csv_writer is not None:
+                self.csv_writer.writerow([
                 self.time_now,
+                self.sitl_wall_timestamp, self.sitl_wall_timestamp_ns,
+                self.sitl_frame_number, self.sitl_frame_rate_hz,
+                substep_index, substeps, actual_substep_dt,
                 pos_b[0], pos_b[1], pos_b[2],
                 orn_b[0], orn_b[1], orn_b[2], orn_b[3],
                 lin_v_b[0], lin_v_b[1], lin_v_b[2],
                 ang_v_b[0], ang_v_b[1], ang_v_b[2],
                 f_list[0], f_list[1], f_list[2],
                 m_list[0], m_list[1], m_list[2],
+                *self.sitl_pwm_outputs.tolist(),
                 self.motor_pwm_list[0], self.motor_pwm_list[1],
                 self.Omega_cmd_list[0], self.Omega_cmd_list[1],
-                self.Omega_list[0], self.Omega_list[1]
-            ])
-            self.log_file.flush()
+                self.Omega_list[0], self.Omega_list[1],
+                omega_error[0], omega_error[1],
+                target_accel[0], target_accel[1],
+                applied_accel[0], applied_accel[1],
+                slew_limited[0], slew_limited[1],
+                rotor_thrust[0], rotor_thrust[1],
+                ])
+                self._physics_rows_since_flush += 1
+                if self._physics_rows_since_flush >= 100:
+                    self.log_file.flush()
+                    self._physics_rows_since_flush = 0
 
             p.stepSimulation()
+            # Project once more so the state returned to ArduPilot never
+            # contains a one-substep out-of-plane excursion.
+            self._enforce_planar_constraint()
             self.time_now += actual_substep_dt
 
         # ========================================================

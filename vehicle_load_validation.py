@@ -19,7 +19,8 @@ class VehicleDynamics:
         self.gravity_world = torch.tensor([0, 0, -self.gravity_mag], device=device, dtype=self.dtype)
 
     def compute_accelerations(self, V_body, pqr_body, Omega_list, deltas, R_world_to_body, V_wind_body):
-        V_air = -V_body + V_wind_body
+        # Match the simulator convention: vehicle velocity relative to air.
+        V_air = V_body - V_wind_body
         total_F_rot, total_M_rot, v_inflow_list = self.rotor_manager.compute_rotor_loads(
             V_air, pqr_body, Omega_list
         )
@@ -52,6 +53,3 @@ class VehicleDynamics:
         accel_angular = torch.matmul(self.invI, (M_total - M_gyro))
 
         return accel_linear, accel_angular, F_total, M_aero
-    
-
-   

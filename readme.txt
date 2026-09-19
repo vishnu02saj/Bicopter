@@ -1,18 +1,21 @@
-Open 'Ubuntu Terminal' or WSL Terminal and navigate to this folder and run "code ."
+Activate the project environment:
 
-cd QBiT_DynamicModel
-code .
+source ~/modelling/bin/activate
 
-######################################################################################
+Run the ArduPilot SITL bridge:
 
-Run the following code to start the virtual environment:
+python run.py --config config/bicopter.yaml
 
-source modeling/bin/activate
+`sim.dt` is the maximum physics integration step in seconds.  The bridge uses
+the SITL frame rate as the requested elapsed simulation time and subdivides it
+as needed, without changing `sim.dt`.
 
-######################################################################################
+Choose the PyTorch device in `config/bicopter.yaml`:
 
-If you want to install the requirements, run the following. Else, skip this step
+- `cpu` for CPU execution.
+- `cuda` or `cuda:0` for a CUDA GPU (raises a clear error if unavailable).
+- `auto` to use CUDA when available, otherwise CPU.
 
-bash build_env.sh
+High-rate PyBullet logging is disabled by default. Enable it only when needed:
 
-######################################################################################
+python run.py --config config/bicopter.yaml --physics-log pybullet_sim_log.csv

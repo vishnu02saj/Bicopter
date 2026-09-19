@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 
 import argparse
+import csv
 import json
 import socket
 import struct
 import sys
 import time
-import pandas as pd
-
 from vehicle import BicopterSim
 
 
@@ -30,8 +29,8 @@ def parse_args():
     parser.add_argument(
         "--physics-log",
         type=str,
-        default="pybullet_sim_log.csv",
-        help="Path for high-rate motor, force, and PyBullet state telemetry",
+        default=None,
+        help="Optional path for high-rate motor, force, and PyBullet telemetry",
     )
     return parser.parse_args()
 
@@ -76,7 +75,17 @@ def main():
     expected_size = struct.calcsize(parse_format)
     magic = 18458
 
-    logs = []
+    log_fields = [
+        "sys_time", "sys_time_ns", "sim_time", "sitl_frame",
+        "sitl_frame_rate_hz", "t", "x", "y", "z", "roll", "pitch",
+        "yaw", "u", "v", "w", "p", "q", "r", "ax", "ay", "az",
+        *[f"sitl_pwm_{index}" for index in range(16)],
+        "motor_pwm_0", "motor_pwm_1", "omega_cmd_0", "omega_cmd_1",
+        "omega_0", "omega_1", "slew_limited_0", "slew_limited_1",
+    ]
+    telemetry_file = open(args.output_log, "w", newline="")
+    telemetry_writer = csv.DictWriter(telemetry_file, fieldnames=log_fields)
+    telemetry_writer.writeheader()
 
     try:
         while True:
@@ -104,14 +113,13 @@ def main():
             pwm = decoded[3:]
             #print('PWM:', pwm)
 
-            # Synchronize simulator timestep with SITL target rate
-            if frame_rate > 0:
-                sim.dt = 1.0 / float(frame_rate)
-
             # -----------------------------------------------------
-            # Lockstep: advance physics ONLY on new frames
+            # Lockstep: advance physics only on new frames.  The simulator's
+            # fixed physics_dt is retained; the frame interval is passed to
+            # step() as its requested duration.
             # -----------------------------------------------------
             if frame_number != last_SITL_frame:
+                elapsed_frames = 1
                 if frame_number < last_SITL_frame:
                     sim.reset()
                     print(
@@ -120,21 +128,38 @@ def main():
                 elif frame_number != last_SITL_frame + 1 and connected:
                     missed = frame_number - last_SITL_frame - 1
                     print(f"Missed {missed} frames")
+                    # Keep simulation time synchronized even when UDP drops a
+                    # packet.  The latest PWM is held over the missed interval.
+                    elapsed_frames = missed + 1
 
                 last_SITL_frame = frame_number
 
                 # Capture wall-clock system time
-                sys_time = time.time()
+                sys_time_ns = time.time_ns()
+                sys_time = sys_time_ns * 1e-9
 
                 # Apply controls and advance simulation time deterministically
-                sim.pwm_to_controls(pwm)
-                phys_time, gyro, accel, pos, euler, velo, quaternion = sim.step()
+                sim.pwm_to_controls(
+                    pwm,
+                    frame_number=frame_number,
+                    frame_rate_hz=frame_rate,
+                    wall_timestamp=sys_time,
+                    wall_timestamp_ns=sys_time_ns,
+                )
+                frame_dt = (
+                    elapsed_frames / float(frame_rate)
+                    if frame_rate > 0 else None
+                )
+                phys_time, gyro, accel, pos, euler, velo, quaternion = sim.step(frame_dt)
 
                 # Log state record with system time and sim time
-                logs.append(
+                telemetry_writer.writerow(
                     {
                         "sys_time": sys_time,
+                        "sys_time_ns": sys_time_ns,
                         "sim_time": phys_time,
+                        "sitl_frame": frame_number,
+                        "sitl_frame_rate_hz": frame_rate,
                         "t": phys_time,
                         "x": pos[0],
                         "y": pos[1],
@@ -151,6 +176,15 @@ def main():
                         "ax": accel[0],
                         "ay": accel[1],
                         "az": accel[2],
+                        **{f"sitl_pwm_{index}": value for index, value in enumerate(pwm)},
+                        "motor_pwm_0": sim.motor_pwm_list[0],
+                        "motor_pwm_1": sim.motor_pwm_list[1],
+                        "omega_cmd_0": sim.Omega_cmd_list[0],
+                        "omega_cmd_1": sim.Omega_cmd_list[1],
+                        "omega_0": sim.Omega_list[0],
+                        "omega_1": sim.Omega_list[1],
+                        "slew_limited_0": int(sim.motors[0].last_slew_limited),
+                        "slew_limited_1": int(sim.motors[1].last_slew_limited),
                     }
                 )
 
@@ -188,18 +222,16 @@ def main():
                 total_time = now - frame_time
                 print(
                     f"Packets: {print_frame_count / total_time:.2f} Hz | "
-                    f"SimTime: {phys_time:.3f} | sim_dt: {sim.dt:.6f}"
+                    f"SimTime: {phys_time:.3f} | physics_dt: {sim.physics_dt:.6f}"
                 )
                 frame_time = now
 
     except KeyboardInterrupt:
         print("\nSimulation stopped by user.")
     finally:
-        if logs:
-            print(f"Saving {len(logs)} telemetry records to {args.output_log}...")
-            df = pd.DataFrame(logs)
-            df.to_csv(args.output_log, index=False)
-            print("Log saved successfully.")
+        telemetry_file.flush()
+        telemetry_file.close()
+        print(f"Telemetry log saved to {args.output_log}")
         sock.close()
 
 
