@@ -24,7 +24,7 @@ rotors:
   geometry: '12x55MR_goem.dat'  #geometry file
   airfoil_1: 'E63_500k.dat'   #airfoil file
   airfoil_2: 'naca4412_500k.dat'   #airfoil file 
-  kt: 0.00002624594  # N/(rad/s)^2; used by rotor_model: simple
+  kt: 2.624e-5  # N/(rad/s)^2; used by rotor_model: simple
   kq: 0.0            # N*m/(rad/s)^2; used by rotor_model: simple
 
 - id: 1   #right  
@@ -42,7 +42,7 @@ rotors:
   geometry: '12x55MR_goem.dat'  #geometry file
   airfoil_1: 'E63_500k.dat'   #airfoil file
   airfoil_2: 'naca4412_500k.dat'   #airfoil file 
-  kt: 0.00002624594  # N/(rad/s)^2; used by rotor_model: simple
+  kt: 2.624e-5  # N/(rad/s)^2; used by rotor_model: simple
   kq: 0.0            # N*m/(rad/s)^2; used by rotor_model: simple
 
 wings:
@@ -60,7 +60,7 @@ sim:
   motor:
     tau: 0.16          # s, motor/ESC first-order response time constant
     max_accel: 2000.0  # rad/s^2, commanded motor-speed slew limit
-  dt: 0.00125
+  dt: 0.0025
   duration: 10000000.0
   gravity: 9.81
   gui: true
