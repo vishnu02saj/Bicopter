@@ -7,6 +7,7 @@ import socket
 import struct
 import sys
 import time
+import random
 from vehicle import BicopterSim
 
 
@@ -31,6 +32,13 @@ def parse_args():
         type=str,
         default=None,
         help="Optional path for high-rate motor, force, and PyBullet telemetry",
+    )
+    parser.add_argument(
+        "--gyro-noise",
+        type=float,
+        default=0.0,
+        metavar="RAD_S",
+        help="Uniform gyro-noise half-range in rad/s sent to ArduPilot (default: 0.0)",
     )
     return parser.parse_args()
 
@@ -197,6 +205,10 @@ def main():
             # -----------------------------------------------------
             # Send sensor/state data back to ArduPilot
             # -----------------------------------------------------
+            gyro = tuple(
+                g + random.uniform(-args.gyro_noise, args.gyro_noise)
+                for g in gyro
+            )
             json_data = {
                 "timestamp": float(phys_time),
                 "imu": {

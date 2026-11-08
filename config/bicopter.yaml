@@ -1,6 +1,6 @@
 vehicle:
   mass: 1.94  #kg
-  inertia: [0.08, 0, 0.0, 0.0, 9999999999999, 0.0, 0.0, 0.0, 9999999999999] #kgm2
+  inertia: [0.065, 0, 0.0, 0.0, 9999999999999, 0.0, 0.0, 0.0, 9999999999999] #kgm2
   cg: [0.0, 0.0, 0.0] #inches [-0.113751, -0.467116, -0.1268]
   #cg: [0,0,0]
 
@@ -58,7 +58,7 @@ sim:
   device: 'cpu'
   rotor_model: 'simple'  # 'simple' for calibrated Kt/Kq, or 'bemt' for blade-element momentum theory
   motor:
-    tau: 0.16          # s, motor/ESC first-order response time constant
+    tau: 0.06          # s, motor/ESC first-order response time constant
     max_accel: 2000.0  # rad/s^2, commanded motor-speed slew limit
   dt: 0.0025
   duration: 10000000.0
