@@ -8,6 +8,7 @@ from pathlib import Path
 # Custom Aero Imports
 from config.loader import load_structured_config
 from aero.rotor_factory import build_rotor_solver
+from aero.read_airfoil import AirfoilData
 from aero.LLT import WingLLT
 from aero.rotor_loads import RotorLoads
 from aero.wing_loads import WingLoads
@@ -118,37 +119,46 @@ def main():
         device=device
     )
 
-    vehicle = VehicleDynamics(vehicle_cfg, rotor_manager, wing_manager, fuse_manager, device=device)
+    vehicle = VehicleDynamics(
+        vehicle_cfg, rotor_manager, wing_manager, fuse_manager,
+        gravity=sim.gravity,
+        device=device
+    )
 
     df = pd.read_csv(args.csv)
     results = []
     
     for _, row in df.iterrows():
-        if row.t>150:  #320,190, 190    
-            V_body = torch.tensor([0, 0, 0], device=sim.device, dtype=torch.float32)
-            pqr_body = torch.tensor([row.p, 0, 0], device=sim.device, dtype=torch.float32)
-            V_wind_body = torch.tensor([0, 0, 0], device=sim.device, dtype=torch.float32)   
-            Omega_list = np.array([row.omega1, row.omega0]) * 2*np.pi/60
-            deltas = torch.tensor([0, 0, 0, 0], device=sim.device)
-            quat_world = [row.qx, row.qy, row.qz, row.qw]
-            mat = p.getMatrixFromQuaternion(quat_world)
-            R_b2w = torch.tensor(mat, device=device, dtype=dtype).view(3, 3)
-            R_w2b = R_b2w.t()
+        # sim_input.csv is already expressed in the FLU body frame.
+        V_body = torch.tensor(
+            [row.u, row.v, row.w], device=device, dtype=dtype
+        )
+        pqr_body = torch.tensor(
+            [row.p, row.q, row.r], device=device, dtype=dtype
+        )
+        V_wind_body = torch.zeros(3, device=device, dtype=dtype)
 
-            accel_lin, accel_ang, F_net, M_net = vehicle.compute_accelerations(
-                V_body, pqr_body, Omega_list, deltas, R_w2b, V_wind_body
-            )
+        # On this vehicle RPM instance 1 is the configured left rotor (rotor 0)
+        # and RPM instance 0 is the configured right rotor (rotor 1).
+        Omega_list = np.array([row.omega1, row.omega0]) * 2.0 * np.pi / 60.0
+        deltas = torch.zeros(4, device=device, dtype=dtype)
 
-            results.append({
-                't': row.t,
-                'ax_pred': accel_lin[0].item(), 'ay_pred': accel_lin[1].item(), 'az_pred': accel_lin[2].item(),
-                'alpha_p_pred': accel_ang[0].item(), 'alpha_q_pred': accel_ang[1].item(), 'alpha_r_pred': accel_ang[2].item(),
-                'ax_true': row.ax, 'ay_true': row.ay, 'az_true': row.az,
-                'alpha_p_true': row.alpha_p, 'alpha_q_true': row.alpha_q, 'alpha_r_true': row.alpha_r
-            })
-            print(row.t)
-        if row.t>220: #420,270, 280
-            break
+        quat_world = [row.qx, row.qy, row.qz, row.qw]
+        mat = p.getMatrixFromQuaternion(quat_world)
+        R_b2w = torch.tensor(mat, device=device, dtype=dtype).view(3, 3)
+        R_w2b = R_b2w.t()
+
+        accel_lin, accel_ang, F_net, M_net = vehicle.compute_accelerations(
+            V_body, pqr_body, Omega_list, deltas, R_w2b, V_wind_body
+        )
+
+        results.append({
+            't': row.t,
+            'ax_pred': accel_lin[0].item(), 'ay_pred': accel_lin[1].item(), 'az_pred': accel_lin[2].item(),
+            'alpha_p_pred': accel_ang[0].item(), 'alpha_q_pred': accel_ang[1].item(), 'alpha_r_pred': accel_ang[2].item(),
+            'ax_true': row.ax, 'ay_true': row.ay, 'az_true': row.az,
+            'alpha_p_true': row.alpha_p, 'alpha_q_true': row.alpha_q, 'alpha_r_true': row.alpha_r
+        })
 
     pd.DataFrame(results).to_csv(args.output, index=False)
     print(f"Validation results saved to {args.output}")
